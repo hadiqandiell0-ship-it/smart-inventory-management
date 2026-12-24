@@ -1,394 +1,1140 @@
+
 import streamlit as st
+import sqlite3
+import json
+import hashlib
+from pathlib import Path
 
-st.set_page_config(page_title="نظام إدارة المخزون", page_icon="📦", layout="wide")
+# ==================================================
+# 1. APP CONFIGURATION
+# ==================================================
 
-# ================= 1) CATALOG =================
-# Each row: [category, model, [colors], [[storage, price], ...]]
+st.set_page_config(
+    page_title="نظام إدارة المخزون",
+    page_icon="📦",
+    layout="wide"
+)
+
+DB_FILE = Path(__file__).parent / "inventory.db"
+
+# ==================================================
+# 2. DATABASE
+# ==================================================
+
+def connect_db():
+    return sqlite3.connect(DB_FILE)
+
+def hash_password(password):
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def initialize_database():
+
+    with connect_db() as conn:
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS app_data (
+                id INTEGER PRIMARY KEY,
+                data TEXT NOT NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                id INTEGER PRIMARY KEY,
+                password_hash TEXT NOT NULL,
+                stock_limit INTEGER NOT NULL
+            )
+        """)
+
+        existing = conn.execute(
+            "SELECT id FROM app_settings WHERE id = 1"
+        ).fetchone()
+
+        if not existing:
+            conn.execute(
+                """
+                INSERT INTO app_settings
+                (id, password_hash, stock_limit)
+                VALUES (1, ?, ?)
+                """,
+                (hash_password("1234"), 3)
+            )
+
+        existing_data = conn.execute(
+            "SELECT id FROM app_data WHERE id = 1"
+        ).fetchone()
+
+        if not existing_data:
+            initial_data = {
+                "products": [],
+                "sales": [],
+                "purchases": [],
+                "devices": []
+            }
+
+            conn.execute(
+                "INSERT INTO app_data (id, data) VALUES (1, ?)",
+                (json.dumps(initial_data),)
+            )
+
+def load_data():
+
+    with connect_db() as conn:
+        result = conn.execute(
+            "SELECT data FROM app_data WHERE id = 1"
+        ).fetchone()
+
+    return json.loads(result[0])
+
+def save_data(data):
+
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE app_data SET data = ? WHERE id = 1",
+            (json.dumps(data, ensure_ascii=False),)
+        )
+
+def load_settings():
+
+    with connect_db() as conn:
+        result = conn.execute(
+            """
+            SELECT password_hash, stock_limit
+            FROM app_settings
+            WHERE id = 1
+            """
+        ).fetchone()
+
+    return {
+        "password_hash": result[0],
+        "stock_limit": result[1]
+    }
+
+def save_stock_limit(limit):
+
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE app_settings SET stock_limit = ? WHERE id = 1",
+            (limit,)
+        )
+
+def change_password(new_password):
+
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE app_settings SET password_hash = ? WHERE id = 1",
+            (hash_password(new_password),)
+        )
+
+initialize_database()
+
+data = load_data()
+settings = load_settings()
+
+products = data["products"]
+sales = data["sales"]
+purchases = data["purchases"]
+devices = data["devices"]
+
+limit = settings["stock_limit"]
+
+# ==================================================
+# 3. INITIAL PRODUCT CATALOG
+# ==================================================
+
 pro_colors = ["Burgundy", "Glacier", "Silver", "Black"]
 
 catalog = [
     ["iPhone", "iPhone 18 Pro", pro_colors,
      [["256GB", 1199], ["512GB", 1399], ["1TB", 1799], ["2TB", 2399]]],
+
     ["iPhone", "iPhone 18 Pro Max", pro_colors,
      [["256GB", 1299], ["512GB", 1499], ["1TB", 1899], ["2TB", 2499]]],
+
     ["iPhone", "iPhone Duo", ["Star White", "Night Sky"],
      [["256GB", 1999], ["512GB", 2199], ["1TB", 2599], ["2TB", 3199]]],
+
     ["iPhone", "iPhone Air", ["Sky Blue", "Light Gold", "Cloud White", "Space Black"],
      [["256GB", 1099]]],
+
     ["iPhone", "iPhone 17", ["Black", "White", "Mist Blue", "Sage", "Lavender"],
      [["256GB", 899]]],
-    ["iPhone", "iPhone 17e", ["Black", "White", "Soft Pink"], [["256GB", 699]]],
-    ["iPad", "iPad Pro 11-inch (M5)", ["Space Black", "Silver"], [["256GB", 1199]]],
+
+    ["iPhone", "iPhone 17e", ["Black", "White", "Soft Pink"],
+     [["256GB", 699]]],
+
+    ["iPad", "iPad Pro 11-inch (M5)", ["Space Black", "Silver"],
+     [["256GB", 1199]]],
+
     ["iPad", "iPad Air 11-inch (M4)", ["Space Gray", "Starlight", "Blue", "Purple"],
      [["128GB", 749]]],
-    ["iPad", "iPad mini (A20 Pro)", ["Midnight", "Starlight"], [["128GB", 699]]],
-    ["iPad", "iPad (A16)", ["Blue", "Pink", "Yellow", "Silver"], [["128GB", 449]]],
+
+    ["iPad", "iPad mini (A20 Pro)", ["Midnight", "Starlight"],
+     [["128GB", 699]]],
+
+    ["iPad", "iPad (A16)", ["Blue", "Pink", "Yellow", "Silver"],
+     [["128GB", 449]]],
+
     ["Mac", "MacBook Neo", ["Silver", "Blush", "Citrus", "Indigo"],
      [["256GB", 699], ["512GB", 799]]],
+
     ["Mac", "MacBook Air 13-inch (M5)", ["Sky Blue", "Silver", "Starlight", "Midnight"],
      [["512GB", 1299]]],
-    ["Mac", "MacBook Pro 14-inch (M6)", ["Space Black", "Silver"], [["1TB", 1999]]],
-    ["Mac", "iMac 24-inch (M6)", ["Blue", "Green", "Pink", "Silver"], [["256GB", 1499]]],
-    ["Mac", "Mac mini (M6)", ["Silver"], [["Base", 899]]],
-    ["Mac", "Mac Studio (M5 Max)", ["Silver"], [["Base", 2499]]],
-    ["Watch", "Apple Watch Series 12", ["Black", "Space Gray", "Light Gold", "Dark Bronze"],
+
+    ["Mac", "MacBook Pro 14-inch (M6)", ["Space Black", "Silver"],
+     [["1TB", 1999]]],
+
+    ["Mac", "iMac 24-inch (M6)", ["Blue", "Green", "Pink", "Silver"],
+     [["256GB", 1499]]],
+
+    ["Mac", "Mac mini (M6)", ["Silver"],
+     [["Base", 899]]],
+
+    ["Mac", "Mac Studio (M5 Max)", ["Silver"],
+     [["Base", 2499]]],
+
+    ["Watch", "Apple Watch Series 12",
+     ["Black", "Space Gray", "Light Gold", "Dark Bronze"],
      [["42mm", 399], ["46mm", 449]]],
-    ["Watch", "Apple Watch Ultra 4", ["Natural", "Black"], [["Standard", 799]]],
-    ["AirPods", "AirPods 5", ["White"], [["Standard", 129]]],
-    ["AirPods", "AirPods Pro 3", ["White"], [["Standard", 249]]],
-    ["AirPods", "AirPods Max 2", ["Midnight", "Starlight", "Blue"], [["Standard", 549]]],
-    ["Accessories", "Apple TV 4K", ["Black"], [["Standard", 299]]],
-    ["Accessories", "HomePod mini 2", ["White"], [["Standard", 149]]],
+
+    ["Watch", "Apple Watch Ultra 4", ["Natural", "Black"],
+     [["Standard", 799]]],
+
+    ["AirPods", "AirPods 5", ["White"],
+     [["Standard", 129]]],
+
+    ["AirPods", "AirPods Pro 3", ["White"],
+     [["Standard", 249]]],
+
+    ["AirPods", "AirPods Max 2", ["Midnight", "Starlight", "Blue"],
+     [["Standard", 549]]],
+
+    ["Accessories", "Apple TV 4K", ["Black"],
+     [["Standard", 299]]],
+
+    ["Accessories", "HomePod mini 2", ["White"],
+     [["Standard", 149]]],
 ]
 
-# ================= 2) DATA (kept while the app is open) =================
-if "products" not in st.session_state:
-    products = []
-    # nested loops: every model x every color x every storage
+# Add initial products only when the database is empty.
+if not products:
+
     for item in catalog:
         for color in item[2]:
             for option in item[3]:
+
                 quantity = 3 + len(products) % 10
-                # [category, model, color, storage, price, quantity]
-                products.append([item[0], item[1], color, option[0], option[1], quantity])
-    st.session_state.products = products
-    st.session_state.sales = []
-    st.session_state.purchases = []
-    st.session_state.devices = []
-    st.session_state.customers = []
-    st.session_state.suppliers = []
-    st.session_state.expenses = []
-    st.session_state.logged_in = False
-    st.session_state.message = ""
 
-products = st.session_state.products
-sales = st.session_state.sales
-purchases = st.session_state.purchases
-devices = st.session_state.devices
-customers = st.session_state.customers
-suppliers = st.session_state.suppliers
-expenses = st.session_state.expenses
+                products.append([
+                    item[0],
+                    item[1],
+                    color,
+                    option[0],
+                    option[1],
+                    quantity
+                ])
 
-# ================= 3) LANGUAGE AND DESIGN =================
-language = st.radio("Language", ["العربية", "English"], horizontal=True,
-                    label_visibility="collapsed")
+    save_data(data)
+
+# ==================================================
+# 4. LANGUAGE
+# ==================================================
+
+if "language" not in st.session_state:
+    st.session_state.language = "العربية"
+
+language = st.radio(
+    "Language",
+    ["العربية", "English"],
+    horizontal=True,
+    label_visibility="collapsed",
+    key="language"
+)
+
 ar = language == "العربية"
+
+def T(arabic, english):
+    return arabic if ar else english
+
+# ==================================================
+# 5. DESIGN
+# ==================================================
+
 direction = "rtl" if ar else "ltr"
 
-style = """
+st.markdown(f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;600;700&family=Inter:wght@300;400;600;700&display=swap');
-html, body, .stApp p, .stApp label, .stApp input, .stApp button, .stApp h1, .stApp h3, .stApp td, .stApp th {
-    font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif; }
-.block-container { max-width: 1100px; direction: DIRECTION; }
-.hero { text-align: center; padding: 30px 8px; }
-.stApp .hero h1 { font-size: 40px; font-weight: 700; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-.card { background: rgba(128,128,140,.09); border-radius: 22px; padding: 24px; text-align: center; }
-.stButton button { border-radius: 999px; }
-button[kind="primary"] { background: #0071e3; border-color: #0071e3; }
-.wide { overflow-x: auto; }
-.wide table { width: 100%; }
-/* menu and language: small boxes side by side */
-div[role="radiogroup"] { flex-wrap: wrap; gap: 8px; }
-[data-testid="stRadioOption"] { margin: 0; padding: 7px 14px; border-radius: 10px;
-    border: 1px solid rgba(128,128,128,.35); }
-[data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) { display: none; }
-[data-testid="stRadioOption"]:has(input:checked) { background: #0071e3; border-color: #0071e3; }
-[data-testid="stRadioOption"]:has(input:checked) p { color: #fff; }
-</style>
-"""
-st.markdown(style.replace("DIRECTION", direction), unsafe_allow_html=True)
-st.markdown("### 📦 " + ("نظام إدارة المخزون" if ar else "Inventory Management System"))
 
-# ================= 4) LOGIN =================
-PASSWORD = "1234"
+html, body, .stApp {{
+    font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif;
+}}
+
+.block-container {{
+    max-width: 1150px;
+    direction: {direction};
+    padding-top: 2rem;
+}}
+
+.hero {{
+    text-align: center;
+    padding: 20px 8px;
+}}
+
+.hero h1 {{
+    font-size: 34px;
+    font-weight: 700;
+    color: #193657;
+}}
+
+.stButton button {{
+    border-radius: 10px;
+    font-weight: 600;
+}}
+
+button[kind="primary"] {{
+    background: #193657;
+    border-color: #193657;
+}}
+
+div[data-testid="stMetric"] {{
+    background: rgba(128,128,140,.08);
+    padding: 18px;
+    border-radius: 15px;
+}}
+
+div[role="radiogroup"] {{
+    flex-wrap: wrap;
+    gap: 8px;
+}}
+
+[data-testid="stRadioOption"] {{
+    padding: 7px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(128,128,128,.35);
+}}
+
+[data-testid="stRadioOption"]:has(input:checked) {{
+    background: #193657;
+    border-color: #193657;
+}}
+
+[data-testid="stRadioOption"]:has(input:checked) p {{
+    color: white;
+}}
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown(
+    f'<div class="hero"><h1>{T("نظام إدارة المخزون", "Inventory Management System")}</h1></div>',
+    unsafe_allow_html=True
+)
+
+# ==================================================
+# 6. LOGIN
+# ==================================================
+
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
 
 if not st.session_state.logged_in:
-    typed = st.text_input("كلمة السر" if ar else "Password", type="password")
-    if st.button("دخول" if ar else "Sign in", type="primary"):
-        if typed == PASSWORD:
+
+    st.markdown(
+        f"### {T('تسجيل الدخول', 'Login')}"
+    )
+
+    username = st.text_input(
+        T("اسم المستخدم", "Username"),
+        value="Admin"
+    )
+
+    password = st.text_input(
+        T("كلمة المرور", "Password"),
+        type="password"
+    )
+
+    if st.button(
+        T("دخول", "Sign In"),
+        type="primary",
+        use_container_width=True
+    ):
+
+        current_settings = load_settings()
+
+        if hash_password(password) == current_settings["password_hash"]:
+
             st.session_state.logged_in = True
             st.rerun()
+
         else:
-            st.error("كلمة السر غير صحيحة" if ar else "Wrong password")
+            st.error(
+                T("كلمة المرور غير صحيحة", "Incorrect password")
+            )
+
     st.stop()
 
-# ================= 5) MENU =================
-keys = ["store", "dashboard", "products", "sales", "purchases", "devices",
-        "inventory", "customers", "suppliers", "expenses", "reports", "settings"]
-english = ["Catalog", "Dashboard", "Products", "Sales", "Purchases", "Devices",
-           "Inventory", "Customers", "Suppliers", "Expenses", "Reports", "Settings"]
-arabic = ["الكتالوج", "لوحة التحكم", "المنتجات", "المبيعات", "المشتريات", "الأجهزة",
-          "المخزون", "الزبائن", "الموردون", "المصاريف", "التقارير", "الإعدادات"]
+# ==================================================
+# 7. MENU
+# ==================================================
+
+keys = [
+    "home",
+    "products",
+    "sales",
+    "purchases",
+    "devices",
+    "inventory",
+    "settings"
+]
+
+english = [
+    "Home",
+    "Products",
+    "Sales",
+    "Purchases",
+    "Devices",
+    "Inventory",
+    "Settings"
+]
+
+arabic = [
+    "الصفحة الرئيسية",
+    "المنتجات",
+    "المبيعات",
+    "المشتريات",
+    "الأجهزة",
+    "المخزون",
+    "الإعدادات"
+]
+
 titles = arabic if ar else english
 
-selected_title = st.radio("القائمة" if ar else "Menu", titles, horizontal=True,
-                          label_visibility="collapsed")
-choice = titles.index(selected_title)
-page = keys[choice]
-st.markdown(f'<div class="hero"><h1>{titles[choice]}</h1></div>', unsafe_allow_html=True)
+selected_title = st.radio(
+    T("القائمة الرئيسية", "Main Menu"),
+    titles,
+    horizontal=True,
+    label_visibility="collapsed"
+)
 
-if st.session_state.message != "":
-    st.success(st.session_state.message)
-    st.session_state.message = ""
+page = keys[titles.index(selected_title)]
 
-# Text for every product, used in the lists
-names = []
-for p in products:
-    names.append(f"{p[1]} | {p[3]} | {p[2]}")
+st.markdown(
+    f'<div class="hero"><h1>{selected_title}</h1></div>',
+    unsafe_allow_html=True
+)
 
-# ---------- Restock alert (shown on every page) ----------
-if "limit" not in st.session_state:
-    st.session_state.limit = 3
-limit = st.session_state.limit
+# Refresh data from database
+data = load_data()
+products = data["products"]
+sales = data["sales"]
+purchases = data["purchases"]
+devices = data["devices"]
 
-restock = []
-for i in range(len(products)):
-    if products[i][5] <= limit:
-        restock.append(f"{names[i]} ({products[i][5]})")
+names = [
+    f"{p[1]} | {p[3]} | {p[2]}"
+    for p in products
+]
 
-if len(restock) > 0:
-    text = (f"⚠️ **{len(restock)} منتج بحاجة إلى تجديد المخزون**" if ar
-            else f"⚠️ **{len(restock)} products need restocking**")
-    for item in restock[:3]:
-        text += f"\n\n- {item}"
-    if len(restock) > 3:
-        text += "\n\n" + ("الباقي في صفحة المخزون" if ar else "See the rest in Inventory")
-    st.warning(text)
+# ==================================================
+# 8. STOCK ALERT
+# ==================================================
 
-# A page fills head and rows, and the table is drawn once at the end
-head = []
-rows = []
+settings = load_settings()
+limit = settings["stock_limit"]
 
-# ================= 6) PAGES =================
-if page == "store":
-    search = st.text_input("بحث" if ar else "Search")
-    models = []
-    for p in products:
-        if search.lower() in p[1].lower() and p[1] not in models:
-            models.append(p[1])
-    cards = ""
-    for model in models:
-        colors = []
-        units = 0
-        lowest = 0
-        for p in products:
-            if p[1] == model:
-                units += p[5]
-                if p[2] not in colors:
-                    colors.append(p[2])
-                if lowest == 0 or p[4] < lowest:
-                    lowest = p[4]
-        cards += (f'<div class="card"><h3>{model.replace("<", "")}</h3>'
-                  f'<p>{", ".join(colors).replace("<", "")}</p>'
-                  f'<p><b>{"يبدأ من" if ar else "From"} ${lowest}</b></p>'
-                  f'<p>{"المتوفر" if ar else "In stock"}: {units}</p></div>')
-    st.markdown(f'<div class="grid">{cards}</div>', unsafe_allow_html=True)
+low_products = [
+    p for p in products if p[5] <= limit
+]
 
-elif page == "dashboard":
-    units = 0
-    low = 0
-    for p in products:
-        units += p[5]
-        if p[5] <= limit:
-            low += 1
-    total = 0
-    for s in sales:
-        total += s[3]
+if low_products:
+
+    st.warning(
+        f"⚠️ {len(low_products)} "
+        + T(
+            "منتج بحاجة إلى تجديد المخزون",
+            "products need restocking"
+        )
+    )
+
+# ==================================================
+# 9. HOME
+# ==================================================
+
+if page == "home":
+
+    total_units = sum(p[5] for p in products)
+    low_count = sum(1 for p in products if p[5] <= limit)
+    total_sales = sum(s[3] for s in sales)
+
     a, b, c = st.columns(3)
-    a.metric("القطع المتوفرة" if ar else "Units in stock", units)
-    b.metric("مخزون منخفض" if ar else "Low stock", low)
-    c.metric("المبيعات" if ar else "Sales", f"${total}")
+
+    a.metric(
+        T("إجمالي القطع", "Total Units"),
+        total_units
+    )
+
+    b.metric(
+        T("مخزون منخفض", "Low Stock"),
+        low_count
+    )
+
+    c.metric(
+        T("إجمالي المبيعات", "Total Sales"),
+        f"${total_sales:,.2f}"
+    )
+
+    st.divider()
+
+    st.subheader(
+        T("ملخص المخزون", "Inventory Summary")
+    )
+
+    category_units = {}
+
+    for p in products:
+        category_units[p[0]] = (
+            category_units.get(p[0], 0) + p[5]
+        )
+
+    for category, quantity in category_units.items():
+
+        st.write(f"**{category}**")
+        st.progress(
+            min(quantity / max(total_units, 1), 1.0)
+        )
+        st.caption(
+            f"{quantity} " + T("قطعة", "units")
+        )
+
+    st.divider()
+
+    st.subheader(
+        T("آخر المبيعات", "Recent Sales")
+    )
+
+    if sales:
+
+        st.dataframe(
+            [
+                {
+                    T("الفاتورة", "Invoice"): s[0],
+                    T("المنتج", "Product"): s[1],
+                    T("الكمية", "Quantity"): s[2],
+                    T("المجموع", "Total"): f"${s[3]:,.2f}",
+                    T("الزبون", "Customer"): s[4]
+                }
+                for s in sales[-5:][::-1]
+            ],
+            use_container_width=True
+        )
+
+    else:
+        st.info(
+            T("لا توجد مبيعات حتى الآن", "No sales yet")
+        )
+
+# ==================================================
+# 10. PRODUCTS
+# ==================================================
 
 elif page == "products":
-    selected = st.selectbox("المنتج" if ar else "Product", names)
-    i = names.index(selected)
-    price = st.number_input("السعر" if ar else "Price", min_value=0,
-                            value=products[i][4], key=f"price{i}")
-    quantity = st.number_input("الكمية" if ar else "Quantity", min_value=0,
-                               value=products[i][5], key=f"quantity{i}")
-    if st.button("حفظ التعديل" if ar else "Save", type="primary"):
-        products[i][4] = price
-        products[i][5] = quantity
-        st.session_state.message = "تم الحفظ" if ar else "Saved"
-        st.rerun()
 
-    st.write("---")
-    st.write("**إضافة منتج جديد**" if ar else "**Add a new product**")
-    model = st.text_input("الموديل" if ar else "Model")
-    color = st.text_input("اللون" if ar else "Color")
-    storage = st.text_input("السعة" if ar else "Storage")
-    new_price = st.number_input("سعر المنتج الجديد" if ar else "New price", min_value=0)
-    if st.button("إضافة" if ar else "Add"):
-        new_name = f"{model.strip()} | {storage.strip()} | {color.strip()}"
-        if model.strip() == "" or new_price == 0:
-            st.error("أدخل الموديل والسعر" if ar else "Enter a model and a price")
-        elif new_name in names:
-            st.error("المنتج موجود" if ar else "Product already exists")
-        else:
-            products.append(["Other", model.strip(), color.strip(), storage.strip(), new_price, 0])
-            st.session_state.message = "تمت الإضافة" if ar else "Added"
+    st.subheader(
+        T("تعديل منتج", "Edit Product")
+    )
+
+    if names:
+
+        selected = st.selectbox(
+            T("المنتج", "Product"),
+            names
+        )
+
+        i = names.index(selected)
+
+        price = st.number_input(
+            T("السعر", "Price"),
+            min_value=0.0,
+            value=float(products[i][4]),
+            key="edit_price"
+        )
+
+        quantity = st.number_input(
+            T("الكمية", "Quantity"),
+            min_value=0,
+            value=int(products[i][5]),
+            key="edit_quantity"
+        )
+
+        if st.button(
+            T("حفظ التعديل", "Save Changes"),
+            type="primary"
+        ):
+
+            products[i][4] = price
+            products[i][5] = quantity
+
+            save_data(data)
+
+            st.success(
+                T("تم حفظ التعديلات", "Changes saved")
+            )
             st.rerun()
+
+    st.divider()
+
+    st.subheader(
+        T("إضافة منتج جديد", "Add New Product")
+    )
+
+    categories = [
+        "iPhone", "iPad", "Mac",
+        "Watch", "AirPods", "Accessories"
+    ]
+
+    category = st.selectbox(
+        T("الفئة", "Category"),
+        categories
+    )
+
+    model = st.text_input(
+        T("الموديل", "Model")
+    )
+
+    color = st.text_input(
+        T("اللون", "Color")
+    )
+
+    storage = st.text_input(
+        T("السعة أو المقاس", "Storage / Size")
+    )
+
+    new_price = st.number_input(
+        T("السعر", "Price"),
+        min_value=0.0,
+        value=0.0
+    )
+
+    new_quantity = st.number_input(
+        T("الكمية الأولية", "Initial Quantity"),
+        min_value=0,
+        value=0
+    )
+
+    if st.button(
+        T("إضافة المنتج", "Add Product"),
+        type="primary"
+    ):
+
+        new_name = f"{model.strip()} | {storage.strip()} | {color.strip()}"
+
+        if not model.strip() or not color.strip() or not storage.strip() or new_price <= 0:
+
+            st.error(
+                T("أكمل جميع البيانات", "Complete all fields")
+            )
+
+        elif new_name in names:
+
+            st.error(
+                T("المنتج موجود مسبقاً", "Product already exists")
+            )
+
+        else:
+
+            products.append([
+                category,
+                model.strip(),
+                color.strip(),
+                storage.strip(),
+                new_price,
+                new_quantity
+            ])
+
+            save_data(data)
+
+            st.success(
+                T("تمت إضافة المنتج", "Product added")
+            )
+            st.rerun()
+
+# ==================================================
+# 11. SALES
+# ==================================================
 
 elif page == "sales":
-    selected = st.selectbox("المنتج" if ar else "Product", names)
-    i = names.index(selected)
-    st.write(f'{"المتوفر" if ar else "Available"}: {products[i][5]} | ${products[i][4]}')
-    customer = st.selectbox("الزبون" if ar else "Customer",
-                            ["زبون مباشر" if ar else "Walk-in"] + customers)
-    amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-    discount = st.number_input("الخصم" if ar else "Discount", min_value=0)
-    total = products[i][4] * amount - discount
-    st.metric("المجموع" if ar else "Total", f"${total}")
-    if st.button("إنشاء الفاتورة" if ar else "Create invoice", type="primary"):
-        if amount > products[i][5]:
-            st.error("المخزون لا يكفي" if ar else "Not enough stock")
-        elif total < 0:
-            st.error("الخصم أكبر من المجموع" if ar else "Discount is too big")
-        else:
-            products[i][5] -= amount
-            sales.append([f"INV-{len(sales) + 1}", selected, amount, total, customer])
-            st.session_state.message = "تم البيع" if ar else "Sold"
-            st.rerun()
-    head = ["الفاتورة", "المنتج", "الكمية", "المجموع", "الزبون"] if ar else ["Invoice", "Product", "Qty", "Total", "Customer"]
-    rows = sales
+
+    st.subheader(
+        T("تسجيل عملية بيع", "Record a Sale")
+    )
+
+    if names:
+
+        selected = st.selectbox(
+            T("المنتج", "Product"),
+            names
+        )
+
+        i = names.index(selected)
+
+        st.info(
+            f'{T("المتوفر", "Available")}: {products[i][5]} '
+            f'| {T("السعر", "Price")}: ${products[i][4]:,.2f}'
+        )
+
+        customer = st.text_input(
+            T("اسم الزبون", "Customer Name")
+        )
+
+        amount = st.number_input(
+            T("الكمية", "Quantity"),
+            min_value=1,
+            value=1
+        )
+
+        discount = st.number_input(
+            T("الخصم", "Discount"),
+            min_value=0.0,
+            value=0.0
+        )
+
+        total = products[i][4] * amount - discount
+
+        st.metric(
+            T("المجموع النهائي", "Final Total"),
+            f"${total:,.2f}"
+        )
+
+        if st.button(
+            T("إنشاء فاتورة", "Create Invoice"),
+            type="primary"
+        ):
+
+            if amount > products[i][5]:
+
+                st.error(
+                    T("المخزون لا يكفي", "Not enough stock")
+                )
+
+            elif discount > products[i][4] * amount:
+
+                st.error(
+                    T("الخصم أكبر من قيمة البيع", "Discount is too high")
+                )
+
+            else:
+
+                products[i][5] -= amount
+
+                sales.append([
+                    f"INV-{len(sales) + 1}",
+                    selected,
+                    amount,
+                    total,
+                    customer.strip() or T("زبون مباشر", "Walk-in")
+                ])
+
+                save_data(data)
+
+                st.success(
+                    T("تم تسجيل عملية البيع", "Sale recorded")
+                )
+                st.rerun()
+
+    st.divider()
+
+    st.subheader(
+        T("سجل المبيعات", "Sales History")
+    )
+
+    if sales:
+
+        st.dataframe(
+            [
+                {
+                    T("الفاتورة", "Invoice"): s[0],
+                    T("المنتج", "Product"): s[1],
+                    T("الكمية", "Quantity"): s[2],
+                    T("المجموع", "Total"): f"${s[3]:,.2f}",
+                    T("الزبون", "Customer"): s[4]
+                }
+                for s in sales
+            ],
+            use_container_width=True
+        )
+
+# ==================================================
+# 12. PURCHASES
+# ==================================================
 
 elif page == "purchases":
-    if len(suppliers) == 0:
-        st.info("أضف مورداً أولاً" if ar else "Add a supplier first")
-    else:
-        selected = st.selectbox("المنتج" if ar else "Product", names)
-        supplier = st.selectbox("المورد" if ar else "Supplier", suppliers)
-        amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-        cost = st.number_input("تكلفة القطعة" if ar else "Unit cost", min_value=0)
-        if st.button("تسجيل الشراء" if ar else "Record purchase", type="primary"):
-            products[names.index(selected)][5] += amount
-            purchases.append([supplier, selected, amount, amount * cost])
-            st.session_state.message = "تم التسجيل" if ar else "Recorded"
-            st.rerun()
-    head = ["المورد", "المنتج", "الكمية", "المجموع"] if ar else ["Supplier", "Product", "Qty", "Total"]
-    rows = purchases
+
+    st.subheader(
+        T("تسجيل مشتريات", "Record Purchases")
+    )
+
+    if names:
+
+        selected = st.selectbox(
+            T("المنتج", "Product"),
+            names
+        )
+
+        supplier = st.text_input(
+            T("اسم المورد", "Supplier Name")
+        )
+
+        amount = st.number_input(
+            T("الكمية", "Quantity"),
+            min_value=1,
+            value=1
+        )
+
+        cost = st.number_input(
+            T("تكلفة القطعة", "Unit Cost"),
+            min_value=0.0,
+            value=0.0
+        )
+
+        total_cost = amount * cost
+
+        st.metric(
+            T("إجمالي التكلفة", "Total Cost"),
+            f"${total_cost:,.2f}"
+        )
+
+        if st.button(
+            T("تسجيل الشراء", "Record Purchase"),
+            type="primary"
+        ):
+
+            if not supplier.strip():
+
+                st.error(
+                    T("أدخل اسم المورد", "Enter supplier name")
+                )
+
+            elif cost <= 0:
+
+                st.error(
+                    T("أدخل تكلفة صحيحة", "Enter a valid cost")
+                )
+
+            else:
+
+                products[names.index(selected)][5] += amount
+
+                purchases.append([
+                    supplier.strip(),
+                    selected,
+                    amount,
+                    total_cost
+                ])
+
+                save_data(data)
+
+                st.success(
+                    T("تم تسجيل المشتريات", "Purchase recorded")
+                )
+                st.rerun()
+
+    st.divider()
+
+    st.subheader(
+        T("سجل المشتريات", "Purchase History")
+    )
+
+    if purchases:
+
+        st.dataframe(
+            [
+                {
+                    T("المورد", "Supplier"): p[0],
+                    T("المنتج", "Product"): p[1],
+                    T("الكمية", "Quantity"): p[2],
+                    T("التكلفة", "Cost"): f"${p[3]:,.2f}"
+                }
+                for p in purchases
+            ],
+            use_container_width=True
+        )
+
+# ==================================================
+# 13. DEVICES
+# ==================================================
 
 elif page == "devices":
-    selected = st.selectbox("المنتج" if ar else "Product", names)
-    serial = st.text_input("الرقم التسلسلي" if ar else "Serial number").strip().upper()
-    imei = st.text_input("IMEI").strip()
-    warranty = st.text_input("انتهاء الكفالة" if ar else "Warranty expiry")
-    if st.button("تسجيل الجهاز" if ar else "Register", type="primary"):
-        repeated = False
-        for d in devices:
-            if serial != "" and serial == d[1]:
-                repeated = True
-            if imei != "" and imei == d[2]:
-                repeated = True
-        if serial == "" and imei == "":
-            st.error("أدخل الرقم التسلسلي أو IMEI" if ar else "Enter serial or IMEI")
-        elif imei != "" and (len(imei) != 15 or not imei.isdigit()):
-            st.error("IMEI يجب أن يكون 15 رقماً" if ar else "IMEI must be 15 digits")
-        elif repeated:
-            st.error("الجهاز مسجل مسبقاً" if ar else "Already registered")
-        else:
-            devices.append([selected, serial, imei, warranty])
-            st.session_state.message = "تم التسجيل" if ar else "Registered"
-            st.rerun()
-    head = ["المنتج", "التسلسلي", "IMEI", "الكفالة"] if ar else ["Product", "Serial", "IMEI", "Warranty"]
-    rows = devices
+
+    st.subheader(
+        T("تسجيل جهاز", "Register Device")
+    )
+
+    if names:
+
+        selected = st.selectbox(
+            T("المنتج", "Product"),
+            names
+        )
+
+        serial = st.text_input(
+            T("الرقم التسلسلي", "Serial Number")
+        ).strip().upper()
+
+        imei = st.text_input(
+            "IMEI"
+        ).strip()
+
+        warranty = st.text_input(
+            T("انتهاء الكفالة", "Warranty Expiry")
+        )
+
+        if st.button(
+            T("تسجيل الجهاز", "Register Device"),
+            type="primary"
+        ):
+
+            repeated = any(
+                (serial and serial == d[1]) or
+                (imei and imei == d[2])
+                for d in devices
+            )
+
+            if not serial and not imei:
+
+                st.error(
+                    T("أدخل الرقم التسلسلي أو IMEI", "Enter Serial or IMEI")
+                )
+
+            elif imei and (len(imei) != 15 or not imei.isdigit()):
+
+                st.error(
+                    T("IMEI يجب أن يكون 15 رقماً", "IMEI must be 15 digits")
+                )
+
+            elif repeated:
+
+                st.error(
+                    T("الجهاز مسجل مسبقاً", "Device already registered")
+                )
+
+            else:
+
+                devices.append([
+                    selected,
+                    serial,
+                    imei,
+                    warranty
+                ])
+
+                save_data(data)
+
+                st.success(
+                    T("تم تسجيل الجهاز", "Device registered")
+                )
+                st.rerun()
+
+    st.divider()
+
+    st.subheader(
+        T("الأجهزة المسجلة", "Registered Devices")
+    )
+
+    if devices:
+
+        st.dataframe(
+            [
+                {
+                    T("المنتج", "Product"): d[0],
+                    T("الرقم التسلسلي", "Serial"): d[1],
+                    "IMEI": d[2],
+                    T("الكفالة", "Warranty"): d[3]
+                }
+                for d in devices
+            ],
+            use_container_width=True
+        )
+
+# ==================================================
+# 14. INVENTORY
+# ==================================================
 
 elif page == "inventory":
-    only_low = st.checkbox("المخزون المنخفض فقط" if ar else "Low stock only")
-    head = ["المنتج", "الكمية", "الحالة"] if ar else ["Product", "Qty", "Status"]
-    for i in range(len(products)):
-        quantity = products[i][5]
-        if quantity == 0:
-            status = "نفد" if ar else "Out"
-        elif quantity <= limit:
-            status = "منخفض" if ar else "Low"
-        else:
-            status = "متوفر" if ar else "OK"
-        if not only_low or quantity <= limit:
-            rows.append([names[i], quantity, status])
 
-elif page == "customers" or page == "suppliers":
-    # the same code serves both pages
-    people = customers if page == "customers" else suppliers
-    name = st.text_input("الاسم" if ar else "Name", key="name_" + page)
-    if st.button("إضافة" if ar else "Add", type="primary"):
-        if name.strip() == "" or name.strip() in people:
-            st.error("أدخل اسماً جديداً" if ar else "Enter a new name")
-        else:
-            people.append(name.strip())
-            st.session_state.message = "تمت الإضافة" if ar else "Added"
-            st.rerun()
-    head = ["الاسم"] if ar else ["Name"]
-    for person in people:
-        rows.append([person])
+    st.subheader(
+        T("حالة المخزون", "Inventory Status")
+    )
 
-elif page == "expenses":
-    description = st.text_input("الوصف" if ar else "Description")
-    amount = st.number_input("المبلغ" if ar else "Amount", min_value=0)
-    if st.button("إضافة مصروف" if ar else "Add expense", type="primary"):
-        if description.strip() == "" or amount == 0:
-            st.error("أدخل الوصف والمبلغ" if ar else "Enter description and amount")
-        else:
-            expenses.append([description.strip(), amount])
-            st.session_state.message = "تمت الإضافة" if ar else "Added"
-            st.rerun()
-    head = ["الوصف", "المبلغ"] if ar else ["Description", "Amount"]
-    rows = expenses
+    only_low = st.checkbox(
+        T("عرض المنتجات منخفضة المخزون فقط", "Show low stock only")
+    )
 
-elif page == "reports":
-    sold = 0
-    for s in sales:
-        sold += s[3]
-    bought = 0
-    for b in purchases:
-        bought += b[3]
-    spent = 0
-    for e in expenses:
-        spent += e[1]
-    a, b, c = st.columns(3)
-    a.metric("المبيعات" if ar else "Sales", f"${sold}")
-    b.metric("المشتريات" if ar else "Purchases", f"${bought}")
-    c.metric("المصاريف" if ar else "Expenses", f"${spent}")
-    categories = []
+    categories = [
+        "iPhone", "iPad", "Mac",
+        "Watch", "AirPods", "Accessories"
+    ]
+
+    category_filter = st.selectbox(
+        T("الفئة", "Category"),
+        [T("الكل", "All")] + categories
+    )
+
+    inventory_rows = []
+
     for p in products:
-        if p[0] not in categories:
-            categories.append(p[0])
-    head = ["الفئة", "القطع"] if ar else ["Category", "Units"]
-    for category in categories:
-        units = 0
-        for p in products:
-            if p[0] == category:
-                units += p[5]
-        rows.append([category, units])
 
-else:
-    new_limit = st.number_input("نبهني عندما تصبح الكمية أقل من أو تساوي" if ar
-                                else "Alert me when quantity is at or below",
-                                min_value=0, value=limit)
-    if st.button("حفظ حد التنبيه" if ar else "Save alert level"):
-        st.session_state.limit = new_limit
-        st.session_state.message = "تم الحفظ" if ar else "Saved"
+        quantity = p[5]
+
+        if quantity == 0:
+            status = T("نفد", "Out of Stock")
+
+        elif quantity <= limit:
+            status = T("منخفض", "Low Stock")
+
+        else:
+            status = T("متوفر", "Available")
+
+        if only_low and quantity > limit:
+            continue
+
+        if category_filter != T("الكل", "All") and p[0] != category_filter:
+            continue
+
+        inventory_rows.append({
+            T("الفئة", "Category"): p[0],
+            T("الموديل", "Model"): p[1],
+            T("اللون", "Color"): p[2],
+            T("السعة", "Storage"): p[3],
+            T("السعر", "Price"): f"${p[4]:,.2f}",
+            T("الكمية", "Quantity"): quantity,
+            T("الحالة", "Status"): status
+        })
+
+    st.dataframe(
+        inventory_rows,
+        use_container_width=True,
+        hide_index=True
+    )
+
+# ==================================================
+# 15. SETTINGS
+# ==================================================
+
+elif page == "settings":
+
+    st.subheader(
+        T("إعدادات النظام", "System Settings")
+    )
+
+    st.markdown(
+        f"#### {T('تنبيه المخزون', 'Stock Alert')}"
+    )
+
+    new_limit = st.number_input(
+        T(
+            "أرسل تنبيهاً عندما تصل الكمية إلى أو أقل من",
+            "Alert me when quantity reaches or falls below"
+        ),
+        min_value=0,
+        value=int(limit)
+    )
+
+    if st.button(
+        T("حفظ إعدادات المخزون", "Save Stock Settings")
+    ):
+
+        save_stock_limit(new_limit)
+
+        st.success(
+            T("تم حفظ الإعدادات", "Settings saved")
+        )
         st.rerun()
-    if st.button("تصفير كل الكميات" if ar else "Set all quantities to zero"):
-        for p in products:
-            p[5] = 0
-        st.session_state.message = "تم التصفير" if ar else "Done"
-        st.rerun()
-    if st.button("تسجيل الخروج" if ar else "Sign out"):
+
+    st.divider()
+
+    st.markdown(
+        f"#### {T('تغيير كلمة المرور', 'Change Password')}"
+    )
+
+    old_password = st.text_input(
+        T("كلمة المرور الحالية", "Current Password"),
+        type="password",
+        key="old_password"
+    )
+
+    new_password = st.text_input(
+        T("كلمة المرور الجديدة", "New Password"),
+        type="password",
+        key="new_password"
+    )
+
+    confirm_password = st.text_input(
+        T("تأكيد كلمة المرور", "Confirm Password"),
+        type="password",
+        key="confirm_password"
+    )
+
+    if st.button(
+        T("تغيير كلمة المرور", "Update Password"),
+        type="primary"
+    ):
+
+        current_settings = load_settings()
+
+        if hash_password(old_password) != current_settings["password_hash"]:
+
+            st.error(
+                T("كلمة المرور الحالية غير صحيحة", "Current password is incorrect")
+            )
+
+        elif len(new_password) < 6:
+
+            st.error(
+                T("كلمة المرور يجب أن تكون 6 أحرف على الأقل", "Password must be at least 6 characters")
+            )
+
+        elif new_password != confirm_password:
+
+            st.error(
+                T("كلمتا المرور غير متطابقتين", "Passwords do not match")
+            )
+
+        else:
+
+            change_password(new_password)
+
+            st.success(
+                T("تم تغيير كلمة المرور بنجاح", "Password changed successfully")
+            )
+
+    st.divider()
+
+    st.markdown(
+        f"#### {T('إدارة النظام', 'System Management')}"
+    )
+
+    if st.button(
+        T("تسجيل الخروج", "Sign Out")
+    ):
+
         st.session_state.logged_in = False
         st.rerun()
 
-# ================= 7) DRAW THE TABLE =================
-if len(rows) > 0:
-    table = '<div class="wide"><table><tr>'
-    for title in head:
-        table += f"<th>{title}</th>"
-    table += "</tr>"
-    for row in rows:
-        table += "<tr>"
-        for value in row:
-            table += f"<td>{str(value).replace('<', '')}</td>"
-        table += "</tr>"
-    st.markdown(table + "</table></div>", unsafe_allow_html=True)
+    st.caption(
+        T(
+            "يتم حفظ البيانات تلقائياً في قاعدة بيانات النظام.",
+            "Changes are automatically saved to the system database."
+        )
+    )
+
+# ==================================================
+# 16. FOOTER
+# ==================================================
+
+st.divider()
+
+st.caption(
+    T(
+        "نظام إدارة المخزون | الإصدار 2.0",
+        "Inventory Management System | Version 2.0"
+    )
+)
