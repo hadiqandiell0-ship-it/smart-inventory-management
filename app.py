@@ -392,5 +392,4 @@ if len(rows) > 0:
             table += f"<td>{str(value).replace('<', '')}</td>"
         table += "</tr>"
     st.markdown(table + "</table></div>", unsafe_allow_html=True)
-
-ابعته كود مش ملف
+    
