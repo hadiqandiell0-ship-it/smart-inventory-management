@@ -1,3 +1,4 @@
+import hmac
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -7,7 +8,7 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Apple Store", page_icon="Hello", layout="wide",
+st.set_page_config(page_title="Apple Store", page_icon="🍎", layout="wide",
                    initial_sidebar_state="collapsed")
 
 DB = "apple_store.db"
@@ -325,6 +326,32 @@ brand.markdown(f'<div class="brand">Apple Store<small>{L("Smart inventory manage
 switch.radio("Language", ["ar", "en"], key="lang", horizontal=True,
              format_func={"ar": "العربية", "en": "English"}.get,
              label_visibility="collapsed")
+
+# ================= LOGIN =================
+
+def saved_password():
+    """Read the password from Streamlit Secrets, never from the code."""
+    try:
+        return str(st.secrets["password"])
+    except (KeyError, FileNotFoundError):
+        return ""
+
+
+if not st.session_state.get("logged_in"):
+    if not saved_password():
+        st.error(L("No password is set. Add it in Streamlit Secrets.",
+                   "لم يتم تعيين كلمة سر. أضفها في Streamlit Secrets."))
+        st.stop()
+    with st.form("login_form"):
+        typed = st.text_input(L("Password", "كلمة السر"), type="password")
+        if st.form_submit_button(L("Sign in", "دخول"), type="primary", width="stretch"):
+            if hmac.compare_digest(typed.encode(), saved_password().encode()):
+                st.session_state.logged_in = True
+                st.rerun()
+            else:
+                st.error(L("Wrong password.", "كلمة السر غير صحيحة."))
+    st.stop()
+
 page = st.radio("Menu", list(PAGES), key="page", horizontal=True,
                 format_func=lambda k: L(*PAGES[k]), label_visibility="collapsed")
 
@@ -742,6 +769,9 @@ elif page == "reports":
 
 elif page == "settings":
     header(L("Settings", "الإعدادات"), L("Data and backup.", "البيانات والنسخ الاحتياطي."))
+    if st.button(L("Sign out", "تسجيل الخروج"), width="stretch"):
+        st.session_state.logged_in = False
+        st.rerun()
     if st.button(L("Restore missing catalog products", "استرجاع المنتجات الناقصة"), width="stretch"):
         with db() as con:
             added = load_catalog(con)
