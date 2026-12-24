@@ -1,900 +1,678 @@
-
-import streamlit as st
+import os
 import sqlite3
-import pandas as pd
-from datetime import date, datetime
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
 
-st.set_page_config(
-    page_title="Apple Store",
-    page_icon="🍎",
-    layout="wide"
-)
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="Apple Store", page_icon="🍎", layout="wide")
 
 DB = "apple_store.db"
 
+# Keep data saved under the previous database name.
+if os.path.exists("nova_apple_store.db") and not os.path.exists(DB):
+    os.rename("nova_apple_store.db", DB)
+CATALOG_VERSION = "2026-12"
+
 CATEGORIES = [
-    "iPhone", "iPad", "MacBook", "iMac",
-    "Mac mini", "Mac Studio", "Apple Watch",
-    "AirPods", "Apple TV", "Apple Accessories"
+    "iPhone", "iPad", "MacBook", "iMac", "Mac mini", "Mac Studio",
+    "Apple Watch", "AirPods", "Apple TV", "Apple Accessories",
 ]
-
 CONDITIONS = ["New", "Used", "Refurbished"]
+CURRENCIES = ["JOD", "USD"]
+PAYMENTS = ["Cash", "Card", "Bank Transfer", "Other"]
 
 
-# ---------------- DATABASE ----------------
+# ================= APPLE CATALOG =================
+# Prices are US starting prices in USD, for reference only (not Jordan prices).
+# 0 means: set your own price before selling.
 
-def connect():
-    return sqlite3.connect(DB, check_same_thread=False)
+def build_catalog():
+    items = []
+
+    def add(category, model, colors, storages, variant=""):
+        for color in colors:
+            for storage, price in storages:
+                items.append((category, model, variant, color, storage, price))
+
+    # iPhone
+    pro = ["Burgundy", "Glacier", "Silver", "Black"]
+    add("iPhone", "iPhone 18 Pro", pro,
+        [("256GB", 1199), ("512GB", 1399), ("1TB", 1799), ("2TB", 2399)], "Pro")
+    add("iPhone", "iPhone 18 Pro Max", pro,
+        [("256GB", 1299), ("512GB", 1499), ("1TB", 1899), ("2TB", 2499)], "Pro Max")
+    add("iPhone", "iPhone Duo", ["Star White", "Night Sky"],
+        [("256GB", 1999), ("512GB", 2199), ("1TB", 2599), ("2TB", 3199)], "Foldable")
+    add("iPhone", "iPhone Air", ["Sky Blue", "Light Gold", "Cloud White", "Space Black"],
+        [("256GB", 1099), ("512GB", 0), ("1TB", 0)])
+    add("iPhone", "iPhone 17", ["Black", "White", "Mist Blue", "Sage", "Lavender"],
+        [("256GB", 899), ("512GB", 0)])
+    add("iPhone", "iPhone 17e", ["Black", "White", "Soft Pink"],
+        [("256GB", 699), ("512GB", 0)])
+    add("iPhone", "iPhone 16", ["Black", "White", "Pink", "Teal", "Ultramarine"],
+        [("128GB", 799)])
+
+    # iPad
+    for size, price in [("11-inch", 1199), ("13-inch", 1499)]:
+        add("iPad", f"iPad Pro {size} (M5)", ["Space Black", "Silver"],
+            [("256GB", price), ("512GB", 0), ("1TB", 0), ("2TB", 0)], "Pro")
+    for size, price in [("11-inch", 749), ("13-inch", 949)]:
+        add("iPad", f"iPad Air {size} (M4)", ["Space Gray", "Starlight", "Blue", "Purple"],
+            [("128GB", price), ("256GB", 0), ("512GB", 0), ("1TB", 0)], "Air")
+    add("iPad", "iPad mini (A20 Pro)", ["Midnight", "Starlight"],
+        [("128GB", 699), ("256GB", 0), ("512GB", 0)], "mini")
+    add("iPad", "iPad (A16)", ["Blue", "Pink", "Yellow", "Silver"],
+        [("128GB", 449), ("256GB", 0), ("512GB", 0)])
+
+    # Mac
+    add("MacBook", "MacBook Neo", ["Silver", "Blush", "Citrus", "Indigo"],
+        [("256GB", 699), ("512GB", 799)])
+    for size, price in [("13-inch", 1299), ("15-inch", 1499)]:
+        add("MacBook", f"MacBook Air {size} (M5)",
+            ["Sky Blue", "Silver", "Starlight", "Midnight"],
+            [("512GB", price), ("1TB", 0), ("2TB", 0)], "Air")
+    add("MacBook", "MacBook Pro 14-inch (M6)", ["Space Black", "Silver"],
+        [("1TB", 1999)], "Pro")
+    for size, price in [("14-inch", 2899), ("16-inch", 3399)]:
+        add("MacBook", f"MacBook Pro {size} PROLED XDR", ["Space Black", "Silver"],
+            [("Base", price)], "Pro")
+    add("iMac", "iMac 24-inch (M6)",
+        ["Blue", "Green", "Pink", "Yellow", "Purple", "Orange", "Silver"],
+        [("256GB", 1499), ("512GB", 0)])
+    add("Mac mini", "Mac mini (M6)", ["Silver"], [("Base", 899)])
+    add("Mac mini", "Mac mini (M5 Pro)", ["Silver"], [("Base", 1699)])
+    add("Mac Studio", "Mac Studio (M5 Max)", ["Silver"], [("Base", 2499)])
+    add("Mac Studio", "Mac Studio (M5 Ultra)", ["Silver"], [("Base", 5499)])
+
+    # Apple Watch
+    watch = ["Black", "Space Gray", "Light Gold", "Dark Bronze"]
+    add("Apple Watch", "Apple Watch Series 12", watch, [("42mm", 399), ("46mm", 449)])
+    add("Apple Watch", "Apple Watch Ultra 4", ["Natural", "Black"], [("Standard", 799)])
+    add("Apple Watch", "Apple Watch SE 3", ["Midnight", "Starlight"], [("Standard", 249)])
+
+    # AirPods
+    add("AirPods", "AirPods 5", ["White"], [("Standard", 129)])
+    add("AirPods", "AirPods Pro 3", ["White"], [("Standard", 249)])
+    add("AirPods", "AirPods Max 2",
+        ["Midnight", "Starlight", "Blue", "Orange", "Purple"], [("Standard", 549)])
+
+    # TV & accessories
+    add("Apple TV", "Apple TV 4K (4th gen)", ["Black"], [("Standard", 299)])
+    for name, price in [
+        ("HomePod mini 2", 149), ("AirTag", 0), ("Apple Pencil Pro", 0),
+        ("Apple Pencil (USB-C)", 0), ("Magic Keyboard", 0), ("Magic Mouse", 0),
+        ("MagSafe Charger", 0), ("iPhone Duo Case", 79), ("iPhone Duo Folio", 129),
+    ]:
+        add("Apple Accessories", name, ["Default"], [("Standard", price)])
+
+    return items
+
+
+# ================= DATABASE =================
+
+@contextmanager
+def db():
+    """Open, commit (or roll back), and always close the connection."""
+    con = sqlite3.connect(DB, timeout=10)
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
+
+
+def read(sql, params=()):
+    with db() as con:
+        return pd.read_sql_query(sql, con, params=params)
+
+
+def write(sql, values=()):
+    with db() as con:
+        con.execute(sql, values)
+
+
+def load_catalog(con):
+    """Add missing catalog items (quantity 0). Never changes existing rows."""
+    existing = {
+        tuple(str(v or "").strip().lower() for v in row)
+        for row in con.execute(
+            "SELECT model,color,storage,condition FROM products")
+    }
+    added = 0
+    for category, model, variant, color, storage, price in build_catalog():
+        key = tuple(v.lower() for v in (model, color, storage, "New"))
+        if key in existing:
+            continue
+        con.execute(
+            """INSERT INTO products (category,model,variant,color,storage,
+               condition,cost,price,currency,quantity,min_stock,created_at)
+               VALUES (?,?,?,?,?,'New',0,?,'USD',0,0,?)""",
+            (category, model, variant, color, storage, price, str(date.today())))
+        added += 1
+    return added
 
 
 def initialize():
-    with connect() as con:
+    with db() as con:
         con.executescript("""
         CREATE TABLE IF NOT EXISTS products (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            category TEXT,
-            model TEXT,
-            variant TEXT,
-            color TEXT,
-            storage TEXT,
-            condition TEXT,
-            cost REAL,
-            price REAL,
-            currency TEXT,
-            quantity INTEGER,
-            min_stock INTEGER,
-            created_at TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, model TEXT,
+            variant TEXT, color TEXT, storage TEXT, condition TEXT, cost REAL,
+            price REAL, currency TEXT, quantity INTEGER, min_stock INTEGER,
+            created_at TEXT);
         CREATE TABLE IF NOT EXISTS devices (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product_id INTEGER,
-            serial TEXT UNIQUE,
-            imei TEXT UNIQUE,
-            warranty TEXT,
-            status TEXT DEFAULT 'In stock'
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER,
+            serial TEXT UNIQUE, imei TEXT UNIQUE, warranty TEXT,
+            status TEXT DEFAULT 'In stock');
         CREATE TABLE IF NOT EXISTS customers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            phone TEXT,
-            email TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, email TEXT);
         CREATE TABLE IF NOT EXISTS suppliers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            phone TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT);
         CREATE TABLE IF NOT EXISTS sales (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            invoice TEXT,
-            customer TEXT,
-            product TEXT,
-            quantity INTEGER,
-            price REAL,
-            discount REAL,
-            total REAL,
-            currency TEXT,
-            payment TEXT,
-            sale_date TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, invoice TEXT, customer TEXT,
+            product TEXT, quantity INTEGER, price REAL, discount REAL,
+            total REAL, currency TEXT, payment TEXT, sale_date TEXT);
         CREATE TABLE IF NOT EXISTS purchases (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            supplier TEXT,
-            product TEXT,
-            quantity INTEGER,
-            cost REAL,
-            total REAL,
-            currency TEXT,
-            purchase_date TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, supplier TEXT, product TEXT,
+            quantity INTEGER, cost REAL, total REAL, currency TEXT,
+            purchase_date TEXT);
         CREATE TABLE IF NOT EXISTS movements (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product TEXT,
-            movement TEXT,
-            quantity INTEGER,
-            movement_date TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, product TEXT, movement TEXT,
+            quantity INTEGER, movement_date TEXT);
         CREATE TABLE IF NOT EXISTS expenses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT,
-            amount REAL,
-            currency TEXT,
-            expense_date TEXT
-        );
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, amount REAL,
+            currency TEXT, expense_date TEXT);
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
         """)
+        row = con.execute("SELECT value FROM meta WHERE key='catalog'").fetchone()
+        if not row or row[0] != CATALOG_VERSION:
+            load_catalog(con)
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('catalog',?)",
+                        (CATALOG_VERSION,))
 
 
 initialize()
 
 
-def read(sql):
-    with connect() as con:
-        return pd.read_sql_query(sql, con)
-
-
-def write(sql, values=()):
-    with connect() as con:
-        con.execute(sql, values)
-        con.commit()
-
-
-# ---------------- DESIGN ----------------
+# ================= DESIGN =================
 
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
-.stApp {
-    background: #f4f6fa;
-    font-family: Inter, sans-serif;
+html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea,
+.stApp button, .stApp li, .stApp h1, .stApp h2, .stApp h3 {
+    font-family: 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', sans-serif;
 }
+.stApp p, .stApp label { font-size: 15.5px; }
+.stApp h2, .stApp h3 { font-weight: 700; letter-spacing: -0.01em; }
 
-section[data-testid="stSidebar"] {
-    background: #10233f;
-}
+.block-container { padding-top: 3.5rem; max-width: 1400px; }
 
-section[data-testid="stSidebar"] * {
-    color: white !important;
-}
-
-.block-container {
-    padding-top: 2rem;
-    max-width: 1500px;
-}
+section[data-testid="stSidebar"] { background: #0f1b2d; }
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] label { color: #f5f7fb; }
 
 div[data-testid="stMetric"] {
-    background: white;
-    padding: 20px;
-    border-radius: 14px;
-    border: 1px solid #e5eaf1;
+    padding: 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(128,140,160,.3);
 }
+div[data-testid="stMetricValue"] { font-weight: 800; }
 
-.nova-header {
-    background: linear-gradient(120deg,#10233f,#294b73);
-    padding: 28px;
+.app-header {
+    background: linear-gradient(120deg,#0f1b2d,#6e1f36);
+    padding: 24px 28px;
     border-radius: 18px;
-    color: white;
-    margin-bottom: 25px;
+    margin-bottom: 22px;
 }
-
-.nova-header h1 {
-    color: white;
-    font-size: 32px;
-}
-
-.nova-header p {
-    color: #dbe6f4;
-}
+.stApp .app-header h1 { color: #fff; font-size: 30px; font-weight: 800; margin: 0; padding: 0; }
+.stApp .app-header p { color: #e8dfe6; margin: 6px 0 0; }
 </style>
 """, unsafe_allow_html=True)
 
 
-# ---------------- SIDEBAR ----------------
-
-with st.sidebar:
-
-    st.markdown("# 🍎 NOVA")
-    st.caption("APPLE STORE MANAGEMENT")
-
-    page = st.radio(
-        "MENU",
-        [
-            "Dashboard",
-            "Apple Products",
-            "Device Tracking",
-            "Sales & POS",
-            "Purchases",
-            "Customers",
-            "Suppliers",
-            "Inventory",
-            "Expenses",
-            "Reports",
-            "Settings"
-        ]
-    )
-
-    st.divider()
-    st.caption("NOVA APPLE STORE · V1.0")
-
+# ================= HELPERS =================
 
 def header(title, subtitle):
     st.markdown(
-        f"""
-        <div class="nova-header">
-            <h1>{title}</h1>
-            <p>{subtitle}</p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
+        f'<div class="app-header"><h1>{title}</h1><p>{subtitle}</p></div>',
+        unsafe_allow_html=True)
+
+
+def done(message):
+    """Keep the success message visible after the page reruns."""
+    st.session_state["flash"] = message
+    st.rerun()
 
 
 def products():
-    return read("SELECT * FROM products ORDER BY id DESC")
+    return read("SELECT * FROM products ORDER BY id")
 
 
-# ---------------- DASHBOARD ----------------
+def label(r):
+    parts = [r.model, r.storage, r.color, r.condition]
+    return " · ".join(str(x) for x in parts if x and x != "Default")
+
+
+def labels(df):
+    return {int(r.id): label(r) for r in df.itertuples()}
+
+
+def table(df, empty="Nothing to show yet."):
+    if df.empty:
+        st.info(empty)
+    else:
+        st.dataframe(df, width="stretch", hide_index=True)
+
+
+def low_stock_mask(df):
+    return (df.min_stock > 0) & (df.quantity <= df.min_stock)
+
+
+# ================= SIDEBAR =================
+
+with st.sidebar:
+    st.markdown("# 🍎 Apple Store")
+    st.markdown("إدارة المخزون الذكي")
+    page = st.radio("Menu", [
+        "Dashboard", "Apple Products", "Device Tracking", "Sales & POS",
+        "Purchases", "Customers", "Suppliers", "Inventory", "Expenses",
+        "Reports", "Settings",
+    ])
+    st.divider()
+    st.markdown("V2.0")
+
+if "flash" in st.session_state:
+    st.success(st.session_state.pop("flash"))
+
+
+# ================= DASHBOARD =================
 
 if page == "Dashboard":
-
-    header(
-        "Dashboard",
-        "Your Apple store overview"
-    )
-
+    header("Dashboard", "Your Apple store at a glance")
     p = products()
-    s = read("SELECT * FROM sales")
-    d = read("SELECT * FROM devices")
+    today = read("SELECT total,currency FROM sales WHERE sale_date=?",
+                 (str(date.today()),))
 
-    total_models = len(p)
-    total_stock = int(p.quantity.sum()) if not p.empty else 0
-    low_stock = int(
-        (p.quantity <= p.min_stock).sum()
-    ) if not p.empty else 0
+    a, b, c, d = st.columns(4)
+    a.metric("Apple Models", p.model.nunique())
+    b.metric("Units in Stock", int(p.quantity.sum()))
+    c.metric("Low Stock", int(low_stock_mask(p).sum()))
+    d.metric("Devices In Stock", int(
+        read("SELECT COUNT(*) n FROM devices WHERE status='In stock'").n[0]))
 
-    total_devices = len(d)
-
-    a,b,c,e = st.columns(4)
-
-    a.metric("Apple Models", total_models)
-    b.metric("Units in Stock", total_stock)
-    c.metric("Low Stock", low_stock)
-    e.metric("Registered Devices", total_devices)
+    a, b = st.columns(2)
+    for col, curr in zip((a, b), CURRENCIES):
+        col.metric(f"Today's Sales · {curr}",
+                   f"{today[today.currency == curr].total.sum():,.2f}")
 
     st.subheader("Recent Sales")
+    table(read("SELECT * FROM sales ORDER BY id DESC LIMIT 10"),
+          "No sales recorded yet.")
 
-    if not s.empty:
-        st.dataframe(
-            s.tail(10).iloc[::-1],
-            use_container_width=True,
-            hide_index=True
-        )
-    else:
-        st.info("No sales recorded yet.")
-
-    if not p.empty:
-        st.subheader("Inventory by Category")
-        st.bar_chart(
-            p.groupby("category").quantity.sum()
-        )
+    if p.quantity.sum() > 0:
+        st.subheader("Stock by Category")
+        st.bar_chart(p.groupby("category").quantity.sum())
 
 
-# ---------------- PRODUCTS ----------------
+# ================= PRODUCTS =================
 
 elif page == "Apple Products":
+    header("Apple Products", "Catalog, prices and quantities")
 
-    header(
-        "Apple Products",
-        "Manage all Apple products"
-    )
+    with st.expander("＋ Add a custom product"):
+        with st.form("product_form", clear_on_submit=True):
+            a, b, c = st.columns(3)
+            category = a.selectbox("Category", CATEGORIES)
+            model = b.text_input("Model", placeholder="iPhone 18 Pro")
+            variant = c.text_input("Variant", placeholder="Pro")
+            a, b, c = st.columns(3)
+            color = a.text_input("Color", placeholder="Burgundy")
+            storage = b.text_input("Storage / Size", placeholder="256GB")
+            condition = c.selectbox("Condition", CONDITIONS)
+            a, b, c = st.columns(3)
+            cost = a.number_input("Purchase Cost", min_value=0.0)
+            price = b.number_input("Selling Price", min_value=0.0)
+            currency = c.selectbox("Currency", CURRENCIES)
+            a, b = st.columns(2)
+            quantity = a.number_input("Quantity", min_value=0, step=1)
+            minimum = b.number_input("Minimum Stock", min_value=0, value=1)
 
-    with st.expander("＋ Add New Apple Product"):
-
-        with st.form("product_form"):
-
-            a,b,c = st.columns(3)
-
-            category = a.selectbox(
-                "Category", CATEGORIES
-            )
-
-            model = b.text_input(
-                "Model", placeholder="iPhone 16 Pro Max"
-            )
-
-            variant = c.text_input(
-                "Variant", placeholder="Pro Max"
-            )
-
-            d,e,f = st.columns(3)
-
-            color = d.text_input("Color")
-            storage = e.text_input("Storage / Size")
-
-            condition = f.selectbox(
-                "Condition", CONDITIONS
-            )
-
-            g,h,i = st.columns(3)
-
-            cost = g.number_input(
-                "Purchase Cost", min_value=0.0
-            )
-
-            price = h.number_input(
-                "Selling Price", min_value=0.0
-            )
-
-            currency = i.selectbox(
-                "Currency", ["JOD", "USD"]
-            )
-
-            j,k = st.columns(2)
-
-            quantity = j.number_input(
-                "Quantity", min_value=0, step=1
-            )
-
-            minimum = k.number_input(
-                "Minimum Stock", min_value=0, value=1
-            )
-
-            submitted = st.form_submit_button(
-                "Save Product",
-                use_container_width=True
-            )
-
-            if submitted:
-
+            if st.form_submit_button("Save Product", width="stretch"):
                 if not model.strip():
                     st.error("Please enter a model.")
                 else:
-
-                    write("""
-                    INSERT INTO products
-                    (category,model,variant,color,storage,
-                    condition,cost,price,currency,quantity,
-                    min_stock,created_at)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, (
-                        category, model, variant, color,
-                        storage, condition, cost, price,
-                        currency, quantity, minimum,
-                        str(date.today())
-                    ))
-
-                    st.success("Apple product added.")
-                    st.rerun()
+                    with db() as con:
+                        con.execute(
+                            """INSERT INTO products (category,model,variant,color,
+                               storage,condition,cost,price,currency,quantity,
+                               min_stock,created_at)
+                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (category, model.strip(), variant.strip(),
+                             color.strip(), storage.strip(), condition, cost,
+                             price, currency, quantity, minimum, str(date.today())))
+                        if quantity:
+                            con.execute(
+                                """INSERT INTO movements
+                                   (product,movement,quantity,movement_date)
+                                   VALUES (?,'Opening stock',?,?)""",
+                                (model.strip(), quantity, str(date.today())))
+                    done("Product added.")
 
     data = products()
+    a, b, c = st.columns([2, 1, 1])
+    search = a.text_input("Search", placeholder="18 pro burgundy")
+    category = b.selectbox("Category filter", ["All"] + CATEGORIES)
+    in_stock = c.checkbox("In stock only")
 
-    st.subheader("Product Catalog")
+    if category != "All":
+        data = data[data.category == category]
+    if in_stock:
+        data = data[data.quantity > 0]
+    if search.strip():
+        text = data[["category", "model", "color", "storage", "condition"]] \
+            .fillna("").agg(" ".join, axis=1).str.lower() if not data.empty else None
+        for word in search.lower().split():
+            if text is None:
+                break
+            data = data[text.loc[data.index].str.contains(word, regex=False)]
 
-    if not data.empty:
+    st.caption(f"{len(data)} products · edit price, cost or quantity in the table, then Save")
 
-        search = st.text_input("Search Apple products")
-
-        if search:
-            data = data[
-                data.astype(str).apply(
-                    lambda x: x.str.contains(
-                        search, case=False, na=False
-                    )
-                ).any(axis=1)
-            ]
-
-        st.dataframe(
-            data,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        with st.expander("Update Product"):
-
-            product_id = st.selectbox(
-                "Product ID", data.id.tolist()
-            )
-
-            row = data[data.id == product_id].iloc[0]
-
-            with st.form("update_product"):
-
-                new_price = st.number_input(
-                    "Selling Price",
-                    min_value=0.0,
-                    value=float(row.price)
-                )
-
-                new_cost = st.number_input(
-                    "Purchase Cost",
-                    min_value=0.0,
-                    value=float(row.cost)
-                )
-
-                new_stock = st.number_input(
-                    "Quantity",
-                    min_value=0,
-                    value=int(row.quantity)
-                )
-
-                if st.form_submit_button("Update"):
-
-                    write("""
-                    UPDATE products
-                    SET price=?, cost=?, quantity=?
-                    WHERE id=?
-                    """, (
-                        new_price, new_cost,
-                        new_stock, product_id
-                    ))
-
-                    st.success("Product updated.")
-                    st.rerun()
-
+    if data.empty:
+        st.info("No matching products.")
     else:
-        st.info("Add your first Apple product.")
+        editable = ["price", "cost", "currency", "quantity", "min_stock"]
+        view = data.set_index("id")[
+            ["category", "model", "storage", "color", "condition"] + editable]
+        edited = st.data_editor(
+            view, width="stretch", hide_index=True,
+            disabled=[c for c in view.columns if c not in editable],
+            column_config={
+                "price": st.column_config.NumberColumn("Selling Price", min_value=0.0, format="%.2f", required=True),
+                "cost": st.column_config.NumberColumn("Cost", min_value=0.0, format="%.2f", required=True),
+                "currency": st.column_config.SelectboxColumn("Currency", options=CURRENCIES, required=True),
+                "quantity": st.column_config.NumberColumn("Qty", min_value=0, step=1, required=True),
+                "min_stock": st.column_config.NumberColumn("Min", min_value=0, step=1, required=True),
+            },
+            key=f"editor_{category}_{search}_{in_stock}")
+
+        if st.button("Save Changes", type="primary", width="stretch"):
+            count = 0
+            with db() as con:
+                for pid in view.index:
+                    old, new = view.loc[pid], edited.loc[pid]
+                    if old[editable].equals(new[editable]):
+                        continue
+                    con.execute(
+                        """UPDATE products SET price=?,cost=?,currency=?,
+                           quantity=?,min_stock=? WHERE id=?""",
+                        (float(new.price), float(new.cost), new.currency,
+                         int(new.quantity), int(new.min_stock), int(pid)))
+                    diff = int(new.quantity) - int(old.quantity)
+                    if diff:
+                        con.execute(
+                            """INSERT INTO movements
+                               (product,movement,quantity,movement_date)
+                               VALUES (?,'Adjustment',?,?)""",
+                            (f"{old.model} {old.storage} {old.color}", diff,
+                             str(date.today())))
+                    count += 1
+            done(f"{count} product(s) updated.")
 
 
-# ---------------- DEVICE TRACKING ----------------
+# ================= DEVICE TRACKING =================
 
 elif page == "Device Tracking":
-
-    header(
-        "Device Tracking",
-        "Serial Number, IMEI and warranty management"
-    )
-
+    header("Device Tracking", "Serial number, IMEI and warranty")
     p = products()
+    names = labels(p)
 
-    if p.empty:
-        st.info("Add products first.")
+    with st.form("device_form", clear_on_submit=True):
+        pid = st.selectbox("Product", list(names), format_func=names.get)
+        serial = st.text_input("Serial Number")
+        imei = st.text_input("IMEI")
+        warranty = st.date_input("Warranty Expiry",
+                                 value=date.today() + timedelta(days=365))
 
-    else:
-
-        with st.form("device_form"):
-
-            product_id = st.selectbox(
-                "Product",
-                p.id.tolist(),
-                format_func=lambda x:
-                f'{p[p.id == x].iloc[0]["model"]} '
-                f'({p[p.id == x].iloc[0]["category"]})'
-            )
-
-            serial = st.text_input("Serial Number")
-            imei = st.text_input("IMEI")
-
-            warranty = st.date_input(
-                "Warranty Expiry",
-                value=date.today()
-            )
-
-            submitted = st.form_submit_button(
-                "Register Device"
-            )
-
-            if submitted:
-
-                if not serial.strip() and not imei.strip():
-                    st.error("Enter Serial Number or IMEI.")
-
-                else:
-                    try:
-                        write("""
-                        INSERT INTO devices
-                        (product_id,serial,imei,warranty)
-                        VALUES (?,?,?,?)
-                        """, (
-                            product_id,
-                            serial.strip() or None,
-                            imei.strip() or None,
-                            str(warranty)
-                        ))
-
-                        st.success("Device registered.")
-                        st.rerun()
-
-                    except sqlite3.IntegrityError:
-                        st.error("Serial Number or IMEI already exists.")
-
-    data = read("""
-    SELECT devices.id, products.category,
-    products.model, devices.serial, devices.imei,
-    devices.warranty, devices.status
-    FROM devices
-    JOIN products ON products.id=devices.product_id
-    ORDER BY devices.id DESC
-    """)
+        if st.form_submit_button("Register Device", width="stretch"):
+            serial, imei = serial.strip().upper(), imei.strip()
+            if not serial and not imei:
+                st.error("Enter a serial number or IMEI.")
+            elif imei and not (imei.isdigit() and len(imei) == 15):
+                st.error("IMEI must be exactly 15 digits.")
+            else:
+                try:
+                    write("""INSERT INTO devices (product_id,serial,imei,warranty)
+                             VALUES (?,?,?,?)""",
+                          (pid, serial or None, imei or None, str(warranty)))
+                    done("Device registered.")
+                except sqlite3.IntegrityError:
+                    st.error("This serial number or IMEI already exists.")
 
     st.subheader("Registered Devices")
-    st.dataframe(data, use_container_width=True, hide_index=True)
+    table(read("""SELECT devices.id, category, model, storage, color, serial,
+                  imei, warranty, status FROM devices
+                  JOIN products ON products.id=devices.product_id
+                  ORDER BY devices.id DESC"""), "No devices registered yet.")
 
 
-# ---------------- CUSTOMERS ----------------
+# ================= SALES =================
+
+elif page == "Sales & POS":
+    header("Sales & POS", "Point of sale")
+    p = products()
+    p = p[p.quantity > 0]
+
+    if p.empty:
+        st.info("No stock yet. Add quantities in Apple Products or record a purchase.")
+    else:
+        names = labels(p)
+        # Outside a form, so price and stock refresh when the product changes.
+        pid = st.selectbox("Product", list(names), format_func=names.get)
+        row = p[p.id == pid].iloc[0]
+        stock, currency = int(row.quantity), row.currency
+        st.caption(f"Available: {stock} · Currency: {currency}")
+
+        customers = read("SELECT name FROM customers ORDER BY name").name.tolist()
+        customer = st.selectbox("Customer", ["Walk-in"] + customers)
+
+        a, b, c = st.columns(3)
+        qty = a.number_input("Quantity", min_value=1, max_value=stock, key=f"q{pid}")
+        price = b.number_input(f"Unit Price ({currency})", min_value=0.0,
+                               value=float(row.price), key=f"p{pid}")
+        discount = c.number_input(f"Discount ({currency})", min_value=0.0, key=f"d{pid}")
+
+        devices = read("""SELECT id, COALESCE(serial, imei) code FROM devices
+                          WHERE product_id=? AND status='In stock'""", (pid,))
+        codes = dict(zip(devices.id.tolist(), devices.code))
+        picked = st.multiselect("Devices sold (serial / IMEI)", list(codes),
+                                format_func=codes.get, key=f"s{pid}")
+        payment = st.selectbox("Payment", PAYMENTS)
+
+        total = qty * price - discount
+        st.metric("Invoice Total", f"{max(total, 0):,.2f} {currency}")
+
+        if st.button("Create Invoice", type="primary", width="stretch"):
+            if price <= 0:
+                st.error("Set a unit price first.")
+            elif total < 0:
+                st.error("Discount exceeds the subtotal.")
+            elif len(picked) > qty:
+                st.error("You selected more devices than the quantity.")
+            else:
+                invoice = "INV-" + datetime.now().strftime("%Y%m%d%H%M%S%f")[:-3]
+                with db() as con:
+                    updated = con.execute(
+                        """UPDATE products SET quantity=quantity-?
+                           WHERE id=? AND quantity>=?""", (qty, pid, qty)).rowcount
+                    if updated:
+                        con.execute(
+                            """INSERT INTO sales (invoice,customer,product,quantity,
+                               price,discount,total,currency,payment,sale_date)
+                               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                            (invoice, customer, names[pid], qty, price, discount,
+                             total, currency, payment, str(date.today())))
+                        con.execute(
+                            """INSERT INTO movements
+                               (product,movement,quantity,movement_date)
+                               VALUES (?,'Sale',?,?)""",
+                            (names[pid], -qty, str(date.today())))
+                        for device_id in picked:
+                            con.execute("UPDATE devices SET status='Sold' WHERE id=?",
+                                        (device_id,))
+                if updated:
+                    done(f"Invoice {invoice} · Total {total:,.2f} {currency}")
+                else:
+                    st.error("Insufficient stock.")
+
+    st.subheader("Sales Invoices")
+    table(read("SELECT * FROM sales ORDER BY id DESC"), "No sales yet.")
+
+
+# ================= PURCHASES =================
+
+elif page == "Purchases":
+    header("Purchases", "Record inventory purchases")
+    p = products()
+    suppliers = read("SELECT * FROM suppliers ORDER BY name")
+
+    if suppliers.empty:
+        st.info("Add a supplier first.")
+    else:
+        names = labels(p)
+        sup = dict(zip(suppliers.id.tolist(), suppliers.name))
+        pid = st.selectbox("Product", list(names), format_func=names.get)
+        currency = p[p.id == pid].iloc[0].currency
+
+        with st.form("purchase_form", clear_on_submit=True):
+            sid = st.selectbox("Supplier", list(sup), format_func=sup.get)
+            a, b = st.columns(2)
+            qty = a.number_input("Quantity", min_value=1, step=1)
+            cost = b.number_input(f"Unit Cost ({currency})", min_value=0.0)
+
+            if st.form_submit_button("Record Purchase", width="stretch"):
+                today = str(date.today())
+                with db() as con:
+                    con.execute(
+                        """INSERT INTO purchases (supplier,product,quantity,cost,
+                           total,currency,purchase_date) VALUES (?,?,?,?,?,?,?)""",
+                        (sup[sid], names[pid], qty, cost, qty * cost, currency, today))
+                    con.execute(
+                        "UPDATE products SET quantity=quantity+?, cost=? WHERE id=?",
+                        (qty, cost, pid))
+                    con.execute(
+                        """INSERT INTO movements (product,movement,quantity,movement_date)
+                           VALUES (?,'Purchase',?,?)""", (names[pid], qty, today))
+                done("Purchase recorded.")
+
+    table(read("SELECT * FROM purchases ORDER BY id DESC"), "No purchases yet.")
+
+
+# ================= CUSTOMERS & SUPPLIERS =================
 
 elif page == "Customers":
-
     header("Customers", "Customer database")
-
-    with st.form("customer_form"):
-
+    with st.form("customer_form", clear_on_submit=True):
         name = st.text_input("Customer Name")
         phone = st.text_input("Phone")
         email = st.text_input("Email")
-
-        if st.form_submit_button("Add Customer"):
-
+        if st.form_submit_button("Add Customer", width="stretch"):
             if name.strip():
-
-                write("""
-                INSERT INTO customers(name,phone,email)
-                VALUES(?,?,?)
-                """, (name, phone, email))
-
-                st.success("Customer added.")
-                st.rerun()
-
+                write("INSERT INTO customers (name,phone,email) VALUES (?,?,?)",
+                      (name.strip(), phone.strip(), email.strip()))
+                done("Customer added.")
             else:
-                st.error("Enter customer name.")
-
-    data = read("SELECT * FROM customers")
-    st.dataframe(data, use_container_width=True, hide_index=True)
-
-
-# ---------------- SUPPLIERS ----------------
+                st.error("Enter the customer name.")
+    table(read("SELECT * FROM customers ORDER BY id DESC"), "No customers yet.")
 
 elif page == "Suppliers":
-
-    header("Suppliers", "Manage Apple suppliers")
-
-    with st.form("supplier_form"):
-
+    header("Suppliers", "Manage your suppliers")
+    with st.form("supplier_form", clear_on_submit=True):
         name = st.text_input("Supplier Name")
         phone = st.text_input("Phone")
-
-        if st.form_submit_button("Add Supplier"):
-
+        if st.form_submit_button("Add Supplier", width="stretch"):
             if name.strip():
-
-                write("""
-                INSERT INTO suppliers(name,phone)
-                VALUES(?,?)
-                """, (name, phone))
-
-                st.success("Supplier added.")
-                st.rerun()
-
+                write("INSERT INTO suppliers (name,phone) VALUES (?,?)",
+                      (name.strip(), phone.strip()))
+                done("Supplier added.")
             else:
-                st.error("Enter supplier name.")
-
-    data = read("SELECT * FROM suppliers")
-    st.dataframe(data, use_container_width=True, hide_index=True)
+                st.error("Enter the supplier name.")
+    table(read("SELECT * FROM suppliers ORDER BY id DESC"), "No suppliers yet.")
 
 
-# ---------------- PURCHASES ----------------
-
-elif page == "Purchases":
-
-    header("Purchases", "Record Apple inventory purchases")
-
-    p = products()
-    suppliers = read("SELECT * FROM suppliers")
-
-    if p.empty:
-        st.info("Add products first.")
-
-    elif suppliers.empty:
-        st.info("Add suppliers first.")
-
-    else:
-
-        with st.form("purchase_form"):
-
-            product_id = st.selectbox(
-                "Product", p.id.tolist(),
-                format_func=lambda x:
-                p[p.id == x].iloc[0]["model"]
-            )
-
-            supplier_id = st.selectbox(
-                "Supplier",
-                suppliers.id.tolist(),
-                format_func=lambda x:
-                suppliers[suppliers.id == x].iloc[0]["name"]
-            )
-
-            a,b,c = st.columns(3)
-
-            qty = a.number_input(
-                "Quantity", min_value=1, step=1
-            )
-
-            cost = b.number_input(
-                "Unit Cost", min_value=0.0
-            )
-
-            currency = c.selectbox(
-                "Currency", ["JOD", "USD"]
-            )
-
-            if st.form_submit_button("Record Purchase"):
-
-                supplier = suppliers[
-                    suppliers.id == supplier_id
-                ].iloc[0]["name"]
-
-                product = p[
-                    p.id == product_id
-                ].iloc[0]["model"]
-
-                write("""
-                INSERT INTO purchases
-                (supplier,product,quantity,cost,total,currency,purchase_date)
-                VALUES (?,?,?,?,?,?,?)
-                """, (
-                    supplier, product, qty, cost,
-                    qty * cost, currency, str(date.today())
-                ))
-
-                write("""
-                UPDATE products
-                SET quantity=quantity+?, cost=?
-                WHERE id=?
-                """, (qty, cost, product_id))
-
-                write("""
-                INSERT INTO movements
-                (product,movement,quantity,movement_date)
-                VALUES (?,?,?,?)
-                """, (
-                    product, "Purchase", qty, str(date.today())
-                ))
-
-                st.success("Purchase recorded.")
-                st.rerun()
-
-    data = read("SELECT * FROM purchases ORDER BY id DESC")
-    st.dataframe(data, use_container_width=True, hide_index=True)
-
-
-# ---------------- SALES ----------------
-
-elif page == "Sales & POS":
-
-    header("Sales & POS", "Apple Store point of sale")
-
-    p = products()
-    customers = read("SELECT * FROM customers")
-
-    if p.empty:
-        st.info("Add Apple products first.")
-
-    else:
-
-        with st.form("sale_form"):
-
-            product_id = st.selectbox(
-                "Product",
-                p.id.tolist(),
-                format_func=lambda x:
-                f'{p[p.id == x].iloc[0]["model"]} '
-                f'(Stock: {p[p.id == x].iloc[0]["quantity"]})'
-            )
-
-            row = p[p.id == product_id].iloc[0]
-
-            customer_options = ["Walk-in"] + customers.name.tolist()
-
-            customer = st.selectbox(
-                "Customer", customer_options
-            )
-
-            a,b,c = st.columns(3)
-
-            qty = a.number_input(
-                "Quantity",
-                min_value=1,
-                max_value=max(1, int(row.quantity)),
-                step=1
-            )
-
-            price = b.number_input(
-                "Unit Price",
-                min_value=0.0,
-                value=float(row.price)
-            )
-
-            discount = c.number_input(
-                "Discount",
-                min_value=0.0
-            )
-
-            currency = st.selectbox(
-                "Currency", ["JOD", "USD"]
-            )
-
-            payment = st.selectbox(
-                "Payment",
-                ["Cash", "Card", "Bank Transfer", "Other"]
-            )
-
-            if st.form_submit_button(
-                "Create Invoice",
-                use_container_width=True
-            ):
-
-                subtotal = qty * price
-                total = subtotal - discount
-
-                if qty > row.quantity:
-                    st.error("Insufficient stock.")
-
-                elif discount > subtotal:
-                    st.error("Discount exceeds subtotal.")
-
-                else:
-
-                    invoice = "NOVA-" + datetime.now().strftime(
-                        "%Y%m%d%H%M%S"
-                    )
-
-                    write("""
-                    INSERT INTO sales
-                    (invoice,customer,product,quantity,
-                    price,discount,total,currency,payment,sale_date)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)
-                    """, (
-                        invoice, customer, row.model,
-                        qty, price, discount, total,
-                        currency, payment, str(date.today())
-                    ))
-
-                    write("""
-                    UPDATE products
-                    SET quantity=quantity-?
-                    WHERE id=?
-                    """, (qty, product_id))
-
-                    write("""
-                    INSERT INTO movements
-                    (product,movement,quantity,movement_date)
-                    VALUES (?,?,?,?)
-                    """, (
-                        row.model, "Sale", -qty, str(date.today())
-                    ))
-
-                    st.success(
-                        f"Invoice {invoice} created. Total: {total:.2f} {currency}"
-                    )
-
-                    st.rerun()
-
-    data = read("SELECT * FROM sales ORDER BY id DESC")
-
-    st.subheader("Sales Invoices")
-    st.dataframe(data, use_container_width=True, hide_index=True)
-
-
-# ---------------- INVENTORY ----------------
+# ================= INVENTORY =================
 
 elif page == "Inventory":
+    header("Inventory", "Stock status and movements")
+    p = products()
+    p = p[(p.quantity > 0) | (p.min_stock > 0)].copy()
+    p["status"] = "In Stock"
+    p.loc[low_stock_mask(p), "status"] = "Low Stock"
+    p.loc[p.quantity == 0, "status"] = "Out of Stock"
 
-    header("Inventory", "Apple stock management")
-
-    data = products()
-
-    if not data.empty:
-
-        data["Stock Status"] = data.apply(
-            lambda r:
-            "Low Stock" if r.quantity <= r.min_stock
-            else "In Stock",
-            axis=1
-        )
-
-        st.dataframe(
-            data,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        movements = read("""
-        SELECT * FROM movements
-        ORDER BY id DESC
-        """)
-
-        st.subheader("Stock Movements")
-        st.dataframe(
-            movements,
-            use_container_width=True,
-            hide_index=True
-        )
-
-    else:
-        st.info("Inventory is empty.")
+    table(p[["category", "model", "storage", "color", "quantity", "min_stock", "status"]],
+          "Inventory is empty.")
+    st.subheader("Stock Movements")
+    table(read("SELECT * FROM movements ORDER BY id DESC"), "No movements yet.")
 
 
-# ---------------- EXPENSES ----------------
+# ================= EXPENSES =================
 
 elif page == "Expenses":
-
     header("Expenses", "Store operating expenses")
-
-    with st.form("expense_form"):
-
-        title = st.text_input("Expense Description")
-
-        a,b = st.columns(2)
-
-        amount = a.number_input(
-            "Amount", min_value=0.0
-        )
-
-        currency = b.selectbox(
-            "Currency", ["JOD", "USD"]
-        )
-
-        if st.form_submit_button("Add Expense"):
-
-            if title.strip():
-
-                write("""
-                INSERT INTO expenses
-                (title,amount,currency,expense_date)
-                VALUES (?,?,?,?)
-                """, (
-                    title, amount, currency, str(date.today())
-                ))
-
-                st.success("Expense recorded.")
-                st.rerun()
-
-    data = read("SELECT * FROM expenses ORDER BY id DESC")
-    st.dataframe(data, use_container_width=True, hide_index=True)
+    with st.form("expense_form", clear_on_submit=True):
+        title = st.text_input("Description")
+        a, b = st.columns(2)
+        amount = a.number_input("Amount", min_value=0.0)
+        currency = b.selectbox("Currency", CURRENCIES)
+        if st.form_submit_button("Add Expense", width="stretch"):
+            if title.strip() and amount > 0:
+                write("""INSERT INTO expenses (title,amount,currency,expense_date)
+                         VALUES (?,?,?,?)""",
+                      (title.strip(), amount, currency, str(date.today())))
+                done("Expense recorded.")
+            else:
+                st.error("Enter a description and an amount above zero.")
+    table(read("SELECT * FROM expenses ORDER BY id DESC"), "No expenses yet.")
 
 
-# ---------------- REPORTS ----------------
+# ================= REPORTS =================
 
 elif page == "Reports":
-
     header("Reports & Analytics", "Business performance")
-
     sales = read("SELECT * FROM sales")
-    p = products()
+    purchases = read("SELECT * FROM purchases")
+    expenses = read("SELECT * FROM expenses")
+
+    for curr in CURRENCIES:
+        st.subheader(curr)
+        a, b, c = st.columns(3)
+        a.metric("Sales", f"{sales[sales.currency == curr].total.sum():,.2f}")
+        b.metric("Purchases", f"{purchases[purchases.currency == curr].total.sum():,.2f}")
+        c.metric("Expenses", f"{expenses[expenses.currency == curr].amount.sum():,.2f}")
 
     if not sales.empty:
-
-        for curr in ["JOD", "USD"]:
-
-            total = sales[
-                sales.currency == curr
-            ].total.sum()
-
-            st.metric(
-                f"Sales Revenue · {curr}",
-                f"{total:,.2f} {curr}"
-            )
-
-    else:
-        st.info("Sales reports will appear after your first sale.")
-
-    if not p.empty:
-
-        st.subheader("Stock by Apple Category")
-        st.bar_chart(
-            p.groupby("category").quantity.sum()
-        )
+        st.subheader("Daily Sales")
+        st.bar_chart(sales.pivot_table(index="sale_date", columns="currency",
+                                       values="total", aggfunc="sum"))
 
 
-# ---------------- SETTINGS ----------------
+# ================= SETTINGS =================
 
 elif page == "Settings":
+    header("Settings & Backup", "Catalog and data safety")
 
-    header("Settings & Backup", "Store configuration")
+    if st.button("Restore missing catalog products", width="stretch"):
+        with db() as con:
+            added = load_catalog(con)
+        done(f"{added} product(s) added.")
 
-    st.markdown("### NOVA Apple Store")
-
-    st.info(
-        "Your database is stored in nova_apple_store.db. "
-        "Download backups regularly."
-    )
-
-    try:
-        with open(DB, "rb") as file:
-
-            st.download_button(
-                "Download Database Backup",
-                data=file,
-                file_name="nova_apple_backup.db",
-                mime="application/octet-stream"
-            )
-
-    except FileNotFoundError:
-        st.warning("Database not found.")
+    st.info("Your data is stored in apple_store.db. Download backups regularly.")
+    with open(DB, "rb") as file:
+        st.download_button("Download Database Backup", data=file.read(),
+                           file_name=f"apple_store_backup_{date.today()}.db",
+                           mime="application/octet-stream", width="stretch")
