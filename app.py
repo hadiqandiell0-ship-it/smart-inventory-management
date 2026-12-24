@@ -2,11 +2,13 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from html import escape
 
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Apple Store", page_icon="🍎", layout="wide")
+st.set_page_config(page_title="Apple Store", page_icon="Hello", layout="wide",
+                   initial_sidebar_state="collapsed")
 
 DB = "apple_store.db"
 
@@ -192,58 +194,149 @@ def initialize():
                         (CATALOG_VERSION,))
 
 
+def add_demo_stock():
+    """Trial quantities so the app is not empty. Runs once, never over real records."""
+    with db() as con:
+        if con.execute("SELECT 1 FROM meta WHERE key='demo_stock'").fetchone():
+            return
+        real = con.execute("SELECT (SELECT COUNT(*) FROM sales) + "
+                           "(SELECT COUNT(*) FROM purchases)").fetchone()[0]
+        if not real:
+            con.execute("UPDATE products SET quantity=3+(id*7)%10, min_stock=2 "
+                        "WHERE quantity=0")
+        con.execute("INSERT INTO meta VALUES ('demo_stock','1')")
+
+
 initialize()
+add_demo_stock()
 
 
-# ================= DESIGN =================
+# ================= LANGUAGE =================
+
+if "lang" not in st.session_state:
+    st.session_state.lang = "ar"
+
+
+def L(en, ar):
+    return ar if st.session_state.lang == "ar" else en
+
+
+AR = {
+    "iPhone": "آيفون", "iPad": "آيباد", "MacBook": "ماك بوك", "iMac": "آي ماك",
+    "Mac mini": "ماك ميني", "Mac Studio": "ماك ستوديو", "Apple Watch": "ساعة Apple",
+    "AirPods": "إيربودز", "Apple TV": "تلفاز Apple", "Apple Accessories": "الإكسسوارات",
+    "New": "جديد", "Used": "مستعمل", "Refurbished": "مجدد",
+    "Cash": "نقداً", "Card": "بطاقة", "Bank Transfer": "حوالة بنكية", "Other": "أخرى",
+    "Walk-in": "زبون مباشر", "In stock": "متوفر", "Sold": "مباع",
+    "In Stock": "متوفر", "Low Stock": "مخزون منخفض", "Out of Stock": "نفد",
+    "Sale": "بيع", "Purchase": "شراء", "Adjustment": "تعديل", "Opening stock": "رصيد افتتاحي",
+}
+
+COLUMNS = {
+    "id": "الرقم", "invoice": "الفاتورة", "customer": "الزبون", "product": "المنتج",
+    "quantity": "الكمية", "price": "السعر", "discount": "الخصم", "total": "المجموع",
+    "currency": "العملة", "payment": "الدفع", "sale_date": "تاريخ البيع",
+    "supplier": "المورد", "cost": "التكلفة", "purchase_date": "تاريخ الشراء",
+    "movement": "الحركة", "movement_date": "التاريخ", "title": "الوصف",
+    "amount": "المبلغ", "expense_date": "التاريخ", "name": "الاسم", "phone": "الهاتف",
+    "email": "البريد", "category": "الفئة", "model": "الموديل", "storage": "السعة",
+    "color": "اللون", "condition": "الحالة", "serial": "الرقم التسلسلي",
+    "imei": "IMEI", "warranty": "الكفالة", "status": "الوضع", "min_stock": "الحد الأدنى",
+}
+
+
+def tr(value):
+    return AR.get(value, value) if st.session_state.lang == "ar" else value
+
+
+def col_name(key):
+    if st.session_state.lang == "ar":
+        return COLUMNS.get(key, key)
+    return key.replace("_", " ").title()
+
+
+# ================= TOP BAR =================
+
+PAGES = {
+    "store": ("Store", "المتجر"), "dashboard": ("Dashboard", "لوحة التحكم"),
+    "products": ("Products", "المنتجات"), "sales": ("Sales", "المبيعات"),
+    "purchases": ("Purchases", "المشتريات"), "devices": ("Devices", "الأجهزة"),
+    "inventory": ("Inventory", "المخزون"), "customers": ("Customers", "الزبائن"),
+    "suppliers": ("Suppliers", "الموردون"), "expenses": ("Expenses", "المصاريف"),
+    "reports": ("Reports", "التقارير"), "settings": ("Settings", "الإعدادات"),
+}
+
+if "page" not in st.session_state:
+    st.session_state.page = "store"
+# Keep the selected page when the language changes.
+st.session_state.page = st.session_state.page
+
+direction = "rtl" if st.session_state.lang == "ar" else "ltr"
 
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
 
-html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea,
-.stApp button, .stApp li, .stApp h1, .stApp h2, .stApp h3 {
-    font-family: 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', sans-serif;
+html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp button,
+.stApp li, .stApp h1, .stApp h2, .stApp h3 {
+    font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif;
 }
-.stApp p, .stApp label { font-size: 15.5px; }
-.stApp h2, .stApp h3 { font-weight: 700; letter-spacing: -0.01em; }
+section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
+[data-testid="stExpandSidebarButton"] { display: none; }
+.block-container { max-width: 1100px; padding: 4rem 1.2rem 3rem; direction: __DIR__; }
+.brand { font-size: 21px; font-weight: 600; }
+.brand small { display: block; font-size: 12px; font-weight: 400; opacity: .6; }
 
-.block-container { padding-top: 3.5rem; max-width: 1400px; }
-
-section[data-testid="stSidebar"] { background: #0f1b2d; }
-section[data-testid="stSidebar"] h1,
-section[data-testid="stSidebar"] p,
-section[data-testid="stSidebar"] label { color: #f5f7fb; }
-
-div[data-testid="stMetric"] {
-    padding: 18px;
-    border-radius: 16px;
-    border: 1px solid rgba(128,140,160,.3);
+/* navigation: one scrollable line of text links */
+.st-key-page div[role="radiogroup"] {
+    flex-wrap: nowrap; overflow-x: auto; gap: 22px; scrollbar-width: none;
+    border-bottom: 1px solid rgba(128,128,128,.25); padding-bottom: 8px;
 }
-div[data-testid="stMetricValue"] { font-weight: 800; }
+.st-key-page label { flex: 0 0 auto; margin: 0; }
+.st-key-page [data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) { display: none; }
+.st-key-page label p { font-size: 14px; opacity: .65; white-space: nowrap; }
+.st-key-page label:has(input:checked) p { opacity: 1; font-weight: 700; color: #0071e3; }
 
-.app-header {
-    background: linear-gradient(120deg,#0f1b2d,#6e1f36);
-    padding: 24px 28px;
-    border-radius: 18px;
-    margin-bottom: 22px;
+.hero { text-align: center; padding: 46px 8px 34px; }
+.stApp .hero h1 { font-size: clamp(32px, 7vw, 54px); font-weight: 700; margin: 0; padding: 0; }
+.stApp .hero p { font-size: 19px; opacity: .6; margin-top: 10px; font-weight: 300; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.card { background: rgba(128,128,140,.09); border-radius: 22px; padding: 30px 20px; text-align: center; }
+.card h3 { font-size: 22px; font-weight: 600; margin: 0 0 12px; padding: 0; }
+.dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%;
+       margin: 0 3px; border: 1px solid rgba(128,128,128,.5); }
+.card .price { margin: 14px 0 2px; font-size: 15px; }
+.card .stock { font-size: 13px; opacity: .6; margin: 0; }
+
+.stButton button, .stDownloadButton button, [data-testid="stFormSubmitButton"] button {
+    border-radius: 999px; padding-inline: 24px;
 }
-.stApp .app-header h1 { color: #fff; font-size: 30px; font-weight: 800; margin: 0; padding: 0; }
-.stApp .app-header p { color: #e8dfe6; margin: 6px 0 0; }
+button[kind="primary"] { background: #0071e3; border-color: #0071e3; color: #fff; }
+div[data-testid="stMetric"] { background: rgba(128,128,140,.09); border-radius: 18px; padding: 18px; }
+[data-testid="stForm"] { border-radius: 20px; }
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] { direction: ltr; }
 </style>
-""", unsafe_allow_html=True)
+""".replace("__DIR__", direction), unsafe_allow_html=True)
+
+brand, switch = st.columns([3, 2], vertical_alignment="center")
+brand.markdown(f'<div class="brand">Apple Store<small>{L("Smart inventory management", "إدارة المخزون الذكي")}</small></div>',
+               unsafe_allow_html=True)
+switch.radio("Language", ["ar", "en"], key="lang", horizontal=True,
+             format_func={"ar": "العربية", "en": "English"}.get,
+             label_visibility="collapsed")
+page = st.radio("Menu", list(PAGES), key="page", horizontal=True,
+                format_func=lambda k: L(*PAGES[k]), label_visibility="collapsed")
 
 
 # ================= HELPERS =================
 
 def header(title, subtitle):
-    st.markdown(
-        f'<div class="app-header"><h1>{title}</h1><p>{subtitle}</p></div>',
-        unsafe_allow_html=True)
+    st.markdown(f'<div class="hero"><h1>{title}</h1><p>{subtitle}</p></div>',
+                unsafe_allow_html=True)
 
 
 def done(message):
-    """Keep the success message visible after the page reruns."""
     st.session_state["flash"] = message
     st.rerun()
 
@@ -253,7 +346,7 @@ def products():
 
 
 def label(r):
-    parts = [r.model, r.storage, r.color, r.condition]
+    parts = [r.model, r.storage, r.color, tr(r.condition)]
     return " · ".join(str(x) for x in parts if x and x != "Default")
 
 
@@ -261,146 +354,162 @@ def labels(df):
     return {int(r.id): label(r) for r in df.itertuples()}
 
 
-def table(df, empty="Nothing to show yet."):
+def table(df, empty=None):
     if df.empty:
-        st.info(empty)
-    else:
-        st.dataframe(df, width="stretch", hide_index=True)
+        st.info(empty or L("Nothing to show yet.", "لا يوجد بيانات بعد."))
+        return
+    df = df.copy()
+    for c in ["category", "condition", "payment", "customer", "status", "movement"]:
+        if c in df:
+            df[c] = df[c].map(tr)
+    st.dataframe(df.rename(columns=col_name), width="stretch", hide_index=True)
 
 
 def low_stock_mask(df):
     return (df.min_stock > 0) & (df.quantity <= df.min_stock)
 
 
-# ================= SIDEBAR =================
-
-with st.sidebar:
-    st.markdown("# 🍎 Apple Store")
-    st.markdown("إدارة المخزون الذكي")
-    page = st.radio("Menu", [
-        "Dashboard", "Apple Products", "Device Tracking", "Sales & POS",
-        "Purchases", "Customers", "Suppliers", "Inventory", "Expenses",
-        "Reports", "Settings",
-    ])
-    st.divider()
-    st.markdown("V2.0")
+SWATCH = {
+    "burgundy": "#6e1f36", "glacier": "#bcd7e8", "silver": "#d9dadd", "black": "#1d1d1f",
+    "star white": "#f4f2ee", "night sky": "#1f2a44", "sky blue": "#bcd4e6",
+    "light gold": "#ead9b8", "cloud white": "#f5f5f2", "space black": "#2b2a2c",
+    "white": "#f7f7f5", "mist blue": "#a9bed3", "sage": "#a9b89a", "lavender": "#cfc3e0",
+    "soft pink": "#f3d3d8", "pink": "#eeb2c4", "teal": "#7fb8b5", "ultramarine": "#7585d8",
+    "space gray": "#6e6e73", "starlight": "#f0e8da", "blue": "#5d86b8", "purple": "#a79ac4",
+    "midnight": "#222b3a", "yellow": "#f2d96b", "blush": "#eec4c0", "citrus": "#d9e26a",
+    "indigo": "#4b5599", "green": "#8fbf9f", "orange": "#e8894a",
+    "dark bronze": "#5e4636", "natural": "#bdb4a6",
+}
 
 if "flash" in st.session_state:
     st.success(st.session_state.pop("flash"))
 
 
+# ================= STORE =================
+
+if page == "store":
+    p = products()
+    header(L("Our lineup.", "تشكيلتنا."),
+           L("Every product, its colors and availability.", "كل المنتجات بألوانها وتوفرها."))
+    a, b = st.columns([1, 2])
+    category = a.selectbox(L("Category", "الفئة"), CATEGORIES, format_func=tr)
+    search = b.text_input(L("Search", "بحث"), placeholder="iPhone 18 Pro")
+    if search.strip():
+        shown = p[p.model.str.contains(search.strip(), case=False, regex=False, na=False)]
+    else:
+        shown = p[p.category == category]
+
+    cards = []
+    for model, g in shown.groupby("model", sort=False):
+        colors = [c for c in g.color.fillna("").unique() if c.lower() in SWATCH]
+        dots = "".join(f'<span class="dot" title="{escape(c)}" style="background:{SWATCH[c.lower()]}"></span>'
+                       for c in colors)
+        priced = g[g.price > 0]
+        if priced.empty:
+            price = L("Price not set", "السعر غير محدد")
+        else:
+            low = priced.loc[priced.price.idxmin()]
+            price = f'{L("From", "يبدأ من")} {low.price:,.0f} {escape(str(low.currency))}'
+        units = int(g.quantity.sum())
+        stock = f'{units} {L("in stock", "قطعة متوفرة")}' if units else L("Out of stock", "نفد من المخزون")
+        cards.append(f'<div class="card"><h3 dir="ltr">{escape(str(model))}</h3><div>{dots}</div>'
+                     f'<p class="price">{price}</p><p class="stock">{stock}</p></div>')
+    if cards:
+        st.markdown(f'<div class="grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+    else:
+        st.info(L("No matching products.", "لا يوجد منتجات مطابقة."))
+
+
 # ================= DASHBOARD =================
 
-if page == "Dashboard":
-    header("Dashboard", "Your Apple store at a glance")
+elif page == "dashboard":
+    header(L("Dashboard", "لوحة التحكم"), L("Your store at a glance.", "نظرة سريعة على متجرك."))
     p = products()
-    today = read("SELECT total,currency FROM sales WHERE sale_date=?",
-                 (str(date.today()),))
-
+    today = read("SELECT total,currency FROM sales WHERE sale_date=?", (str(date.today()),))
     a, b, c, d = st.columns(4)
-    a.metric("Apple Models", p.model.nunique())
-    b.metric("Units in Stock", int(p.quantity.sum()))
-    c.metric("Low Stock", int(low_stock_mask(p).sum()))
-    d.metric("Devices In Stock", int(
-        read("SELECT COUNT(*) n FROM devices WHERE status='In stock'").n[0]))
-
-    a, b = st.columns(2)
-    for col, curr in zip((a, b), CURRENCIES):
-        col.metric(f"Today's Sales · {curr}",
+    a.metric(L("Models", "الموديلات"), p.model.nunique())
+    b.metric(L("Units in stock", "القطع المتوفرة"), int(p.quantity.sum()))
+    c.metric(L("Low stock", "مخزون منخفض"), int(low_stock_mask(p).sum()))
+    d.metric(L("Registered devices", "أجهزة مسجلة"),
+             int(read("SELECT COUNT(*) n FROM devices WHERE status='In stock'").n[0]))
+    for col, curr in zip(st.columns(2), CURRENCIES):
+        col.metric(L("Today's sales", "مبيعات اليوم") + f" · {curr}",
                    f"{today[today.currency == curr].total.sum():,.2f}")
-
-    st.subheader("Recent Sales")
+    st.subheader(L("Stock by category", "المخزون حسب الفئة"))
+    st.bar_chart(p.assign(category=p.category.map(tr)).groupby("category").quantity.sum(),
+                 color="#0071e3")
+    st.subheader(L("Recent sales", "آخر المبيعات"))
     table(read("SELECT * FROM sales ORDER BY id DESC LIMIT 10"),
-          "No sales recorded yet.")
-
-    if p.quantity.sum() > 0:
-        st.subheader("Stock by Category")
-        st.bar_chart(p.groupby("category").quantity.sum())
+          L("No sales yet.", "لا يوجد مبيعات بعد."))
 
 
 # ================= PRODUCTS =================
 
-elif page == "Apple Products":
-    header("Apple Products", "Catalog, prices and quantities")
+elif page == "products":
+    header(L("Products", "المنتجات"), L("Prices and quantities.", "الأسعار والكميات."))
 
-    with st.expander("＋ Add a custom product"):
+    with st.expander(L("＋ Add a product", "＋ إضافة منتج")):
         with st.form("product_form", clear_on_submit=True):
+            category = st.selectbox(L("Category", "الفئة"), CATEGORIES, format_func=tr)
+            model = st.text_input(L("Model", "الموديل"), placeholder="iPhone 18 Pro")
             a, b, c = st.columns(3)
-            category = a.selectbox("Category", CATEGORIES)
-            model = b.text_input("Model", placeholder="iPhone 18 Pro")
-            variant = c.text_input("Variant", placeholder="Pro")
+            color = a.text_input(L("Color", "اللون"), placeholder="Burgundy")
+            storage = b.text_input(L("Storage / Size", "السعة / الحجم"), placeholder="256GB")
+            condition = c.selectbox(L("Condition", "الحالة"), CONDITIONS, format_func=tr)
             a, b, c = st.columns(3)
-            color = a.text_input("Color", placeholder="Burgundy")
-            storage = b.text_input("Storage / Size", placeholder="256GB")
-            condition = c.selectbox("Condition", CONDITIONS)
-            a, b, c = st.columns(3)
-            cost = a.number_input("Purchase Cost", min_value=0.0)
-            price = b.number_input("Selling Price", min_value=0.0)
-            currency = c.selectbox("Currency", CURRENCIES)
+            cost = a.number_input(L("Cost", "التكلفة"), min_value=0.0)
+            price = b.number_input(L("Selling price", "سعر البيع"), min_value=0.0)
+            currency = c.selectbox(L("Currency", "العملة"), CURRENCIES)
             a, b = st.columns(2)
-            quantity = a.number_input("Quantity", min_value=0, step=1)
-            minimum = b.number_input("Minimum Stock", min_value=0, value=1)
-
-            if st.form_submit_button("Save Product", width="stretch"):
+            quantity = a.number_input(L("Quantity", "الكمية"), min_value=0, step=1)
+            minimum = b.number_input(L("Minimum stock", "الحد الأدنى"), min_value=0, value=1)
+            if st.form_submit_button(L("Save", "حفظ"), type="primary", width="stretch"):
                 if not model.strip():
-                    st.error("Please enter a model.")
+                    st.error(L("Please enter a model.", "أدخل اسم الموديل."))
                 else:
                     with db() as con:
                         con.execute(
-                            """INSERT INTO products (category,model,variant,color,
-                               storage,condition,cost,price,currency,quantity,
-                               min_stock,created_at)
-                               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                            (category, model.strip(), variant.strip(),
-                             color.strip(), storage.strip(), condition, cost,
-                             price, currency, quantity, minimum, str(date.today())))
+                            """INSERT INTO products (category,model,variant,color,storage,
+                               condition,cost,price,currency,quantity,min_stock,created_at)
+                               VALUES (?,?,'',?,?,?,?,?,?,?,?,?)""",
+                            (category, model.strip(), color.strip(), storage.strip(), condition,
+                             cost, price, currency, quantity, minimum, str(date.today())))
                         if quantity:
                             con.execute(
-                                """INSERT INTO movements
-                                   (product,movement,quantity,movement_date)
+                                """INSERT INTO movements (product,movement,quantity,movement_date)
                                    VALUES (?,'Opening stock',?,?)""",
                                 (model.strip(), quantity, str(date.today())))
-                    done("Product added.")
+                    done(L("Product added.", "تمت إضافة المنتج."))
 
     data = products()
-    a, b, c = st.columns([2, 1, 1])
-    search = a.text_input("Search", placeholder="18 pro burgundy")
-    category = b.selectbox("Category filter", ["All"] + CATEGORIES)
-    in_stock = c.checkbox("In stock only")
-
+    a, b = st.columns([2, 1])
+    search = a.text_input(L("Search", "بحث"), placeholder="18 pro burgundy")
+    category = b.selectbox(L("Category", "الفئة"), ["All"] + CATEGORIES,
+                           format_func=lambda x: L("All", "الكل") if x == "All" else tr(x))
     if category != "All":
         data = data[data.category == category]
-    if in_stock:
-        data = data[data.quantity > 0]
-    if search.strip():
-        text = data[["category", "model", "color", "storage", "condition"]] \
-            .fillna("").agg(" ".join, axis=1).str.lower() if not data.empty else None
-        for word in search.lower().split():
-            if text is None:
-                break
-            data = data[text.loc[data.index].str.contains(word, regex=False)]
+    for word in search.lower().split():
+        text = [" ".join(str(v) for v in row).lower() for row in
+                data[["model", "color", "storage"]].itertuples(index=False)]
+        data = data[[word in t for t in text]]
 
-    st.caption(f"{len(data)} products · edit price, cost or quantity in the table, then Save")
-
+    st.caption(L(f"{len(data)} products. Edit price or quantity, then save.",
+                 f"{len(data)} منتج. عدل السعر أو الكمية ثم احفظ."))
     if data.empty:
-        st.info("No matching products.")
+        st.info(L("No matching products.", "لا يوجد منتجات مطابقة."))
     else:
-        editable = ["price", "cost", "currency", "quantity", "min_stock"]
-        view = data.set_index("id")[
-            ["category", "model", "storage", "color", "condition"] + editable]
-        edited = st.data_editor(
-            view, width="stretch", hide_index=True,
-            disabled=[c for c in view.columns if c not in editable],
-            column_config={
-                "price": st.column_config.NumberColumn("Selling Price", min_value=0.0, format="%.2f", required=True),
-                "cost": st.column_config.NumberColumn("Cost", min_value=0.0, format="%.2f", required=True),
-                "currency": st.column_config.SelectboxColumn("Currency", options=CURRENCIES, required=True),
-                "quantity": st.column_config.NumberColumn("Qty", min_value=0, step=1, required=True),
-                "min_stock": st.column_config.NumberColumn("Min", min_value=0, step=1, required=True),
-            },
-            key=f"editor_{category}_{search}_{in_stock}")
-
-        if st.button("Save Changes", type="primary", width="stretch"):
+        editable = ["quantity", "price", "cost", "currency", "min_stock"]
+        view = data.set_index("id")[["model", "storage", "color"] + editable]
+        config = {c: st.column_config.Column(col_name(c)) for c in ["model", "storage", "color"]}
+        for c in ["price", "cost"]:
+            config[c] = st.column_config.NumberColumn(col_name(c), min_value=0.0, format="%.2f", required=True)
+        for c in ["quantity", "min_stock"]:
+            config[c] = st.column_config.NumberColumn(col_name(c), min_value=0, step=1, required=True)
+        config["currency"] = st.column_config.SelectboxColumn(col_name("currency"), options=CURRENCIES, required=True)
+        edited = st.data_editor(view, width="stretch", hide_index=True, column_config=config,
+                                disabled=["model", "storage", "color"],
+                                key=f"ed_{category}_{search}_{st.session_state.lang}")
+        if st.button(L("Save changes", "حفظ التعديلات"), type="primary", width="stretch"):
             count = 0
             with db() as con:
                 for pid in view.index:
@@ -408,271 +517,245 @@ elif page == "Apple Products":
                     if old[editable].equals(new[editable]):
                         continue
                     con.execute(
-                        """UPDATE products SET price=?,cost=?,currency=?,
-                           quantity=?,min_stock=? WHERE id=?""",
+                        """UPDATE products SET price=?,cost=?,currency=?,quantity=?,
+                           min_stock=? WHERE id=?""",
                         (float(new.price), float(new.cost), new.currency,
                          int(new.quantity), int(new.min_stock), int(pid)))
                     diff = int(new.quantity) - int(old.quantity)
                     if diff:
                         con.execute(
-                            """INSERT INTO movements
-                               (product,movement,quantity,movement_date)
+                            """INSERT INTO movements (product,movement,quantity,movement_date)
                                VALUES (?,'Adjustment',?,?)""",
-                            (f"{old.model} {old.storage} {old.color}", diff,
-                             str(date.today())))
+                            (f"{old.model} {old.storage} {old.color}", diff, str(date.today())))
                     count += 1
-            done(f"{count} product(s) updated.")
-
-
-# ================= DEVICE TRACKING =================
-
-elif page == "Device Tracking":
-    header("Device Tracking", "Serial number, IMEI and warranty")
-    p = products()
-    names = labels(p)
-
-    with st.form("device_form", clear_on_submit=True):
-        pid = st.selectbox("Product", list(names), format_func=names.get)
-        serial = st.text_input("Serial Number")
-        imei = st.text_input("IMEI")
-        warranty = st.date_input("Warranty Expiry",
-                                 value=date.today() + timedelta(days=365))
-
-        if st.form_submit_button("Register Device", width="stretch"):
-            serial, imei = serial.strip().upper(), imei.strip()
-            if not serial and not imei:
-                st.error("Enter a serial number or IMEI.")
-            elif imei and not (imei.isdigit() and len(imei) == 15):
-                st.error("IMEI must be exactly 15 digits.")
-            else:
-                try:
-                    write("""INSERT INTO devices (product_id,serial,imei,warranty)
-                             VALUES (?,?,?,?)""",
-                          (pid, serial or None, imei or None, str(warranty)))
-                    done("Device registered.")
-                except sqlite3.IntegrityError:
-                    st.error("This serial number or IMEI already exists.")
-
-    st.subheader("Registered Devices")
-    table(read("""SELECT devices.id, category, model, storage, color, serial,
-                  imei, warranty, status FROM devices
-                  JOIN products ON products.id=devices.product_id
-                  ORDER BY devices.id DESC"""), "No devices registered yet.")
+            done(L(f"{count} product(s) updated.", f"تم تحديث {count} منتج."))
 
 
 # ================= SALES =================
 
-elif page == "Sales & POS":
-    header("Sales & POS", "Point of sale")
+elif page == "sales":
+    header(L("Point of sale", "نقطة البيع"), L("Create an invoice.", "إنشاء فاتورة."))
     p = products()
     p = p[p.quantity > 0]
-
     if p.empty:
-        st.info("No stock yet. Add quantities in Apple Products or record a purchase.")
+        st.info(L("No stock available.", "لا يوجد مخزون متوفر."))
     else:
         names = labels(p)
-        # Outside a form, so price and stock refresh when the product changes.
-        pid = st.selectbox("Product", list(names), format_func=names.get)
+        pid = st.selectbox(L("Product", "المنتج"), list(names), format_func=names.get)
         row = p[p.id == pid].iloc[0]
         stock, currency = int(row.quantity), row.currency
-        st.caption(f"Available: {stock} · Currency: {currency}")
-
+        st.caption(L(f"Available: {stock}", f"المتوفر: {stock}"))
         customers = read("SELECT name FROM customers ORDER BY name").name.tolist()
-        customer = st.selectbox("Customer", ["Walk-in"] + customers)
-
+        customer = st.selectbox(L("Customer", "الزبون"), ["Walk-in"] + customers, format_func=tr)
         a, b, c = st.columns(3)
-        qty = a.number_input("Quantity", min_value=1, max_value=stock, key=f"q{pid}")
-        price = b.number_input(f"Unit Price ({currency})", min_value=0.0,
-                               value=float(row.price), key=f"p{pid}")
-        discount = c.number_input(f"Discount ({currency})", min_value=0.0, key=f"d{pid}")
-
+        qty = a.number_input(L("Quantity", "الكمية"), min_value=1, max_value=stock, key=f"q{pid}")
+        price = b.number_input(L("Unit price", "سعر القطعة") + f" ({currency})",
+                               min_value=0.0, value=float(row.price), key=f"p{pid}")
+        discount = c.number_input(L("Discount", "الخصم"), min_value=0.0, key=f"d{pid}")
         devices = read("""SELECT id, COALESCE(serial, imei) code FROM devices
                           WHERE product_id=? AND status='In stock'""", (pid,))
         codes = dict(zip(devices.id.tolist(), devices.code))
-        picked = st.multiselect("Devices sold (serial / IMEI)", list(codes),
-                                format_func=codes.get, key=f"s{pid}")
-        payment = st.selectbox("Payment", PAYMENTS)
-
+        picked = st.multiselect(L("Devices sold (serial / IMEI)", "الأجهزة المباعة (Serial / IMEI)"),
+                                list(codes), format_func=codes.get, key=f"s{pid}")
+        payment = st.selectbox(L("Payment", "طريقة الدفع"), PAYMENTS, format_func=tr)
         total = qty * price - discount
-        st.metric("Invoice Total", f"{max(total, 0):,.2f} {currency}")
-
-        if st.button("Create Invoice", type="primary", width="stretch"):
+        st.metric(L("Total", "المجموع"), f"{max(total, 0):,.2f} {currency}")
+        if st.button(L("Create invoice", "إنشاء الفاتورة"), type="primary", width="stretch", key="sell"):
             if price <= 0:
-                st.error("Set a unit price first.")
+                st.error(L("Set a unit price first.", "حدد سعر القطعة أولاً."))
             elif total < 0:
-                st.error("Discount exceeds the subtotal.")
+                st.error(L("Discount exceeds the subtotal.", "الخصم أكبر من المجموع."))
             elif len(picked) > qty:
-                st.error("You selected more devices than the quantity.")
+                st.error(L("More devices selected than quantity.", "الأجهزة المختارة أكثر من الكمية."))
             else:
                 invoice = "INV-" + datetime.now().strftime("%Y%m%d%H%M%S%f")[:-3]
                 with db() as con:
                     updated = con.execute(
-                        """UPDATE products SET quantity=quantity-?
-                           WHERE id=? AND quantity>=?""", (qty, pid, qty)).rowcount
+                        "UPDATE products SET quantity=quantity-? WHERE id=? AND quantity>=?",
+                        (qty, pid, qty)).rowcount
                     if updated:
                         con.execute(
-                            """INSERT INTO sales (invoice,customer,product,quantity,
-                               price,discount,total,currency,payment,sale_date)
+                            """INSERT INTO sales (invoice,customer,product,quantity,price,
+                               discount,total,currency,payment,sale_date)
                                VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                            (invoice, customer, names[pid], qty, price, discount,
-                             total, currency, payment, str(date.today())))
+                            (invoice, customer, names[pid], qty, price, discount, total,
+                             currency, payment, str(date.today())))
                         con.execute(
-                            """INSERT INTO movements
-                               (product,movement,quantity,movement_date)
-                               VALUES (?,'Sale',?,?)""",
-                            (names[pid], -qty, str(date.today())))
+                            """INSERT INTO movements (product,movement,quantity,movement_date)
+                               VALUES (?,'Sale',?,?)""", (names[pid], -qty, str(date.today())))
                         for device_id in picked:
-                            con.execute("UPDATE devices SET status='Sold' WHERE id=?",
-                                        (device_id,))
+                            con.execute("UPDATE devices SET status='Sold' WHERE id=?", (device_id,))
                 if updated:
-                    done(f"Invoice {invoice} · Total {total:,.2f} {currency}")
+                    done(f"{invoice} · {total:,.2f} {currency}")
                 else:
-                    st.error("Insufficient stock.")
-
-    st.subheader("Sales Invoices")
-    table(read("SELECT * FROM sales ORDER BY id DESC"), "No sales yet.")
+                    st.error(L("Insufficient stock.", "المخزون غير كاف."))
+    st.subheader(L("Invoices", "الفواتير"))
+    table(read("SELECT * FROM sales ORDER BY id DESC"))
 
 
 # ================= PURCHASES =================
 
-elif page == "Purchases":
-    header("Purchases", "Record inventory purchases")
+elif page == "purchases":
+    header(L("Purchases", "المشتريات"), L("Add stock from suppliers.", "إضافة مخزون من الموردين."))
     p = products()
     suppliers = read("SELECT * FROM suppliers ORDER BY name")
-
     if suppliers.empty:
-        st.info("Add a supplier first.")
+        st.info(L("Add a supplier first.", "أضف مورداً أولاً."))
     else:
         names = labels(p)
         sup = dict(zip(suppliers.id.tolist(), suppliers.name))
-        pid = st.selectbox("Product", list(names), format_func=names.get)
+        pid = st.selectbox(L("Product", "المنتج"), list(names), format_func=names.get)
         currency = p[p.id == pid].iloc[0].currency
-
         with st.form("purchase_form", clear_on_submit=True):
-            sid = st.selectbox("Supplier", list(sup), format_func=sup.get)
+            sid = st.selectbox(L("Supplier", "المورد"), list(sup), format_func=sup.get)
             a, b = st.columns(2)
-            qty = a.number_input("Quantity", min_value=1, step=1)
-            cost = b.number_input(f"Unit Cost ({currency})", min_value=0.0)
-
-            if st.form_submit_button("Record Purchase", width="stretch"):
+            qty = a.number_input(L("Quantity", "الكمية"), min_value=1, step=1)
+            cost = b.number_input(L("Unit cost", "تكلفة القطعة") + f" ({currency})", min_value=0.0)
+            if st.form_submit_button(L("Record purchase", "تسجيل الشراء"), type="primary", width="stretch"):
                 today = str(date.today())
                 with db() as con:
                     con.execute(
-                        """INSERT INTO purchases (supplier,product,quantity,cost,
-                           total,currency,purchase_date) VALUES (?,?,?,?,?,?,?)""",
+                        """INSERT INTO purchases (supplier,product,quantity,cost,total,
+                           currency,purchase_date) VALUES (?,?,?,?,?,?,?)""",
                         (sup[sid], names[pid], qty, cost, qty * cost, currency, today))
-                    con.execute(
-                        "UPDATE products SET quantity=quantity+?, cost=? WHERE id=?",
-                        (qty, cost, pid))
+                    con.execute("UPDATE products SET quantity=quantity+?, cost=? WHERE id=?",
+                                (qty, cost, pid))
                     con.execute(
                         """INSERT INTO movements (product,movement,quantity,movement_date)
                            VALUES (?,'Purchase',?,?)""", (names[pid], qty, today))
-                done("Purchase recorded.")
+                done(L("Purchase recorded.", "تم تسجيل الشراء."))
+    table(read("SELECT * FROM purchases ORDER BY id DESC"))
 
-    table(read("SELECT * FROM purchases ORDER BY id DESC"), "No purchases yet.")
 
+# ================= DEVICES =================
 
-# ================= CUSTOMERS & SUPPLIERS =================
-
-elif page == "Customers":
-    header("Customers", "Customer database")
-    with st.form("customer_form", clear_on_submit=True):
-        name = st.text_input("Customer Name")
-        phone = st.text_input("Phone")
-        email = st.text_input("Email")
-        if st.form_submit_button("Add Customer", width="stretch"):
-            if name.strip():
-                write("INSERT INTO customers (name,phone,email) VALUES (?,?,?)",
-                      (name.strip(), phone.strip(), email.strip()))
-                done("Customer added.")
+elif page == "devices":
+    header(L("Devices", "الأجهزة"), L("Serial, IMEI and warranty.", "الرقم التسلسلي و IMEI والكفالة."))
+    names = labels(products())
+    with st.form("device_form", clear_on_submit=True):
+        pid = st.selectbox(L("Product", "المنتج"), list(names), format_func=names.get)
+        serial = st.text_input(L("Serial number", "الرقم التسلسلي"))
+        imei = st.text_input("IMEI")
+        warranty = st.date_input(L("Warranty expiry", "انتهاء الكفالة"),
+                                 value=date.today() + timedelta(days=365))
+        if st.form_submit_button(L("Register", "تسجيل الجهاز"), type="primary", width="stretch"):
+            serial, imei = serial.strip().upper(), imei.strip()
+            if not serial and not imei:
+                st.error(L("Enter a serial number or IMEI.", "أدخل الرقم التسلسلي أو IMEI."))
+            elif imei and not (imei.isdigit() and len(imei) == 15):
+                st.error(L("IMEI must be 15 digits.", "يجب أن يكون IMEI من 15 رقماً."))
             else:
-                st.error("Enter the customer name.")
-    table(read("SELECT * FROM customers ORDER BY id DESC"), "No customers yet.")
-
-elif page == "Suppliers":
-    header("Suppliers", "Manage your suppliers")
-    with st.form("supplier_form", clear_on_submit=True):
-        name = st.text_input("Supplier Name")
-        phone = st.text_input("Phone")
-        if st.form_submit_button("Add Supplier", width="stretch"):
-            if name.strip():
-                write("INSERT INTO suppliers (name,phone) VALUES (?,?)",
-                      (name.strip(), phone.strip()))
-                done("Supplier added.")
-            else:
-                st.error("Enter the supplier name.")
-    table(read("SELECT * FROM suppliers ORDER BY id DESC"), "No suppliers yet.")
+                try:
+                    write("INSERT INTO devices (product_id,serial,imei,warranty) VALUES (?,?,?,?)",
+                          (pid, serial or None, imei or None, str(warranty)))
+                    done(L("Device registered.", "تم تسجيل الجهاز."))
+                except sqlite3.IntegrityError:
+                    st.error(L("Serial or IMEI already exists.", "الرقم مسجل مسبقاً."))
+    table(read("""SELECT devices.id, category, model, storage, color, serial, imei,
+                  warranty, status FROM devices JOIN products
+                  ON products.id=devices.product_id ORDER BY devices.id DESC"""))
 
 
 # ================= INVENTORY =================
 
-elif page == "Inventory":
-    header("Inventory", "Stock status and movements")
+elif page == "inventory":
+    header(L("Inventory", "المخزون"), L("Stock status and movements.", "حالة المخزون وحركاته."))
     p = products()
-    p = p[(p.quantity > 0) | (p.min_stock > 0)].copy()
     p["status"] = "In Stock"
     p.loc[low_stock_mask(p), "status"] = "Low Stock"
     p.loc[p.quantity == 0, "status"] = "Out of Stock"
+    table(p[["category", "model", "storage", "color", "quantity", "min_stock", "status"]])
+    st.subheader(L("Stock movements", "حركات المخزون"))
+    table(read("SELECT * FROM movements ORDER BY id DESC"))
 
-    table(p[["category", "model", "storage", "color", "quantity", "min_stock", "status"]],
-          "Inventory is empty.")
-    st.subheader("Stock Movements")
-    table(read("SELECT * FROM movements ORDER BY id DESC"), "No movements yet.")
+
+# ================= CUSTOMERS & SUPPLIERS =================
+
+elif page == "customers":
+    header(L("Customers", "الزبائن"), L("Your customer list.", "قائمة زبائنك."))
+    with st.form("customer_form", clear_on_submit=True):
+        name = st.text_input(L("Name", "الاسم"))
+        phone = st.text_input(L("Phone", "الهاتف"))
+        email = st.text_input(L("Email", "البريد الإلكتروني"))
+        if st.form_submit_button(L("Add customer", "إضافة زبون"), type="primary", width="stretch"):
+            if name.strip():
+                write("INSERT INTO customers (name,phone,email) VALUES (?,?,?)",
+                      (name.strip(), phone.strip(), email.strip()))
+                done(L("Customer added.", "تمت إضافة الزبون."))
+            else:
+                st.error(L("Enter a name.", "أدخل الاسم."))
+    table(read("SELECT * FROM customers ORDER BY id DESC"))
+
+elif page == "suppliers":
+    header(L("Suppliers", "الموردون"), L("Your suppliers.", "قائمة الموردين."))
+    with st.form("supplier_form", clear_on_submit=True):
+        name = st.text_input(L("Name", "الاسم"))
+        phone = st.text_input(L("Phone", "الهاتف"))
+        if st.form_submit_button(L("Add supplier", "إضافة مورد"), type="primary", width="stretch"):
+            if name.strip():
+                write("INSERT INTO suppliers (name,phone) VALUES (?,?)", (name.strip(), phone.strip()))
+                done(L("Supplier added.", "تمت إضافة المورد."))
+            else:
+                st.error(L("Enter a name.", "أدخل الاسم."))
+    table(read("SELECT * FROM suppliers ORDER BY id DESC"))
 
 
 # ================= EXPENSES =================
 
-elif page == "Expenses":
-    header("Expenses", "Store operating expenses")
+elif page == "expenses":
+    header(L("Expenses", "المصاريف"), L("Operating expenses.", "مصاريف التشغيل."))
     with st.form("expense_form", clear_on_submit=True):
-        title = st.text_input("Description")
+        title = st.text_input(L("Description", "الوصف"))
         a, b = st.columns(2)
-        amount = a.number_input("Amount", min_value=0.0)
-        currency = b.selectbox("Currency", CURRENCIES)
-        if st.form_submit_button("Add Expense", width="stretch"):
+        amount = a.number_input(L("Amount", "المبلغ"), min_value=0.0)
+        currency = b.selectbox(L("Currency", "العملة"), CURRENCIES)
+        if st.form_submit_button(L("Add expense", "إضافة مصروف"), type="primary", width="stretch"):
             if title.strip() and amount > 0:
-                write("""INSERT INTO expenses (title,amount,currency,expense_date)
-                         VALUES (?,?,?,?)""",
+                write("INSERT INTO expenses (title,amount,currency,expense_date) VALUES (?,?,?,?)",
                       (title.strip(), amount, currency, str(date.today())))
-                done("Expense recorded.")
+                done(L("Expense recorded.", "تم تسجيل المصروف."))
             else:
-                st.error("Enter a description and an amount above zero.")
-    table(read("SELECT * FROM expenses ORDER BY id DESC"), "No expenses yet.")
+                st.error(L("Enter a description and amount.", "أدخل الوصف والمبلغ."))
+    table(read("SELECT * FROM expenses ORDER BY id DESC"))
 
 
 # ================= REPORTS =================
 
-elif page == "Reports":
-    header("Reports & Analytics", "Business performance")
+elif page == "reports":
+    header(L("Reports", "التقارير"), L("Business performance.", "أداء المتجر."))
     sales = read("SELECT * FROM sales")
     purchases = read("SELECT * FROM purchases")
     expenses = read("SELECT * FROM expenses")
-
     for curr in CURRENCIES:
         st.subheader(curr)
         a, b, c = st.columns(3)
-        a.metric("Sales", f"{sales[sales.currency == curr].total.sum():,.2f}")
-        b.metric("Purchases", f"{purchases[purchases.currency == curr].total.sum():,.2f}")
-        c.metric("Expenses", f"{expenses[expenses.currency == curr].amount.sum():,.2f}")
-
+        a.metric(L("Sales", "المبيعات"), f"{sales[sales.currency == curr].total.sum():,.2f}")
+        b.metric(L("Purchases", "المشتريات"), f"{purchases[purchases.currency == curr].total.sum():,.2f}")
+        c.metric(L("Expenses", "المصاريف"), f"{expenses[expenses.currency == curr].amount.sum():,.2f}")
     if not sales.empty:
-        st.subheader("Daily Sales")
+        st.subheader(L("Daily sales", "المبيعات اليومية"))
         st.bar_chart(sales.pivot_table(index="sale_date", columns="currency",
                                        values="total", aggfunc="sum"))
 
 
 # ================= SETTINGS =================
 
-elif page == "Settings":
-    header("Settings & Backup", "Catalog and data safety")
-
-    if st.button("Restore missing catalog products", width="stretch"):
+elif page == "settings":
+    header(L("Settings", "الإعدادات"), L("Data and backup.", "البيانات والنسخ الاحتياطي."))
+    if st.button(L("Restore missing catalog products", "استرجاع المنتجات الناقصة"), width="stretch"):
         with db() as con:
             added = load_catalog(con)
-        done(f"{added} product(s) added.")
+        done(L(f"{added} product(s) added.", f"تمت إضافة {added} منتج."))
 
-    st.info("Your data is stored in apple_store.db. Download backups regularly.")
+    st.markdown("---")
+    sure = st.checkbox(L("I want to set every quantity to zero (to enter real stock)",
+                         "أريد تصفير كل الكميات (لإدخال المخزون الحقيقي)"))
+    if st.button(L("Reset quantities", "تصفير الكميات"), disabled=not sure, width="stretch"):
+        write("UPDATE products SET quantity=0")
+        done(L("All quantities are now zero.", "تم تصفير كل الكميات."))
+
+    st.markdown("---")
     with open(DB, "rb") as file:
-        st.download_button("Download Database Backup", data=file.read(),
+        st.download_button(L("Download backup", "تنزيل نسخة احتياطية"), data=file.read(),
                            file_name=f"apple_store_backup_{date.today()}.db",
                            mime="application/octet-stream", width="stretch")
