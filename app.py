@@ -1,6 +1,6 @@
 import streamlit as st
 
-st.set_page_config(page_title="Smart inventory management", page_icon="Aplle", layout="wide")
+st.set_page_config(page_title="نظام إدارة المخزون", page_icon="📦", layout="wide")
 
 # ================= 1) CATALOG =================
 # Each row: [category, model, [colors], [[storage, price], ...]]
@@ -89,10 +89,17 @@ html, body, .stApp p, .stApp label, .stApp input, .stApp button, .stApp h1, .stA
 button[kind="primary"] { background: #0071e3; border-color: #0071e3; }
 .wide { overflow-x: auto; }
 .wide table { width: 100%; }
+/* menu and language: small boxes side by side */
+div[role="radiogroup"] { flex-wrap: wrap; gap: 8px; }
+[data-testid="stRadioOption"] { margin: 0; padding: 7px 14px; border-radius: 10px;
+    border: 1px solid rgba(128,128,128,.35); }
+[data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) { display: none; }
+[data-testid="stRadioOption"]:has(input:checked) { background: #0071e3; border-color: #0071e3; }
+[data-testid="stRadioOption"]:has(input:checked) p { color: #fff; }
 </style>
 """
 st.markdown(style.replace("DIRECTION", direction), unsafe_allow_html=True)
-st.write("**Apple Store** · " + ("إدارة المخزون الذكي" if ar else "Smart inventory management"))
+st.markdown("### 📦 " + ("نظام إدارة المخزون" if ar else "Inventory Management System"))
 
 # ================= 4) LOGIN =================
 PASSWORD = "1234"
@@ -110,9 +117,9 @@ if not st.session_state.logged_in:
 # ================= 5) MENU =================
 keys = ["store", "dashboard", "products", "sales", "purchases", "devices",
         "inventory", "customers", "suppliers", "expenses", "reports", "settings"]
-english = ["Store", "Dashboard", "Products", "Sales", "Purchases", "Devices",
+english = ["Catalog", "Dashboard", "Products", "Sales", "Purchases", "Devices",
            "Inventory", "Customers", "Suppliers", "Expenses", "Reports", "Settings"]
-arabic = ["المتجر", "لوحة التحكم", "المنتجات", "المبيعات", "المشتريات", "الأجهزة",
+arabic = ["الكتالوج", "لوحة التحكم", "المنتجات", "المبيعات", "المشتريات", "الأجهزة",
           "المخزون", "الزبائن", "الموردون", "المصاريف", "التقارير", "الإعدادات"]
 titles = arabic if ar else english
 
@@ -130,6 +137,25 @@ if st.session_state.message != "":
 names = []
 for p in products:
     names.append(f"{p[1]} | {p[3]} | {p[2]}")
+
+# ---------- Restock alert (shown on every page) ----------
+if "limit" not in st.session_state:
+    st.session_state.limit = 3
+limit = st.session_state.limit
+
+restock = []
+for i in range(len(products)):
+    if products[i][5] <= limit:
+        restock.append(f"{names[i]} ({products[i][5]})")
+
+if len(restock) > 0:
+    text = (f"⚠️ **{len(restock)} منتج بحاجة إلى تجديد المخزون**" if ar
+            else f"⚠️ **{len(restock)} products need restocking**")
+    for item in restock[:3]:
+        text += f"\n\n- {item}"
+    if len(restock) > 3:
+        text += "\n\n" + ("الباقي في صفحة المخزون" if ar else "See the rest in Inventory")
+    st.warning(text)
 
 # A page fills head and rows, and the table is drawn once at the end
 head = []
@@ -165,7 +191,7 @@ elif page == "dashboard":
     low = 0
     for p in products:
         units += p[5]
-        if p[5] <= 2:
+        if p[5] <= limit:
             low += 1
     total = 0
     for s in sales:
@@ -276,11 +302,11 @@ elif page == "inventory":
         quantity = products[i][5]
         if quantity == 0:
             status = "نفد" if ar else "Out"
-        elif quantity <= 2:
+        elif quantity <= limit:
             status = "منخفض" if ar else "Low"
         else:
             status = "متوفر" if ar else "OK"
-        if not only_low or quantity <= 2:
+        if not only_low or quantity <= limit:
             rows.append([names[i], quantity, status])
 
 elif page == "customers" or page == "suppliers":
@@ -338,6 +364,13 @@ elif page == "reports":
         rows.append([category, units])
 
 else:
+    new_limit = st.number_input("نبهني عندما تصبح الكمية أقل من أو تساوي" if ar
+                                else "Alert me when quantity is at or below",
+                                min_value=0, value=limit)
+    if st.button("حفظ حد التنبيه" if ar else "Save alert level"):
+        st.session_state.limit = new_limit
+        st.session_state.message = "تم الحفظ" if ar else "Saved"
+        st.rerun()
     if st.button("تصفير كل الكميات" if ar else "Set all quantities to zero"):
         for p in products:
             p[5] = 0
