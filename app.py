@@ -55,7 +55,6 @@ def save_data():
     data = {
         "products": st.session_state.products,
         "sales": st.session_state.sales,
-        "purchases": st.session_state.purchases,
         "devices": st.session_state.devices,
         "limit": st.session_state.limit,
     }
@@ -75,7 +74,6 @@ if "products" not in st.session_state:
     if saved:
         st.session_state.products = saved["products"]
         st.session_state.sales = saved["sales"]
-        st.session_state.purchases = saved["purchases"]
         st.session_state.devices = saved["devices"]
         st.session_state.limit = saved["limit"]
     else:
@@ -88,7 +86,6 @@ if "products" not in st.session_state:
                     products.append([item[0], item[1], color, option[0], option[1], quantity])
         st.session_state.products = products
         st.session_state.sales = []
-        st.session_state.purchases = []
         st.session_state.devices = []
         st.session_state.limit = 3
         save_data()
@@ -98,7 +95,6 @@ if "products" not in st.session_state:
 
 products = st.session_state.products
 sales = st.session_state.sales
-purchases = st.session_state.purchases
 devices = st.session_state.devices
 
 # ================= 3) LANGUAGE AND DESIGN =================
@@ -162,11 +158,11 @@ if not st.session_state.logged_in:
 st.markdown("### 📦 " + ("نظام إدارة المخزون" if ar else "Inventory Management System"))
 
 # ================= 5) MENU =================
-keys = ["store", "dashboard", "products", "sales", "purchases", "devices",
+keys = ["store", "dashboard", "products", "sales", "devices",
         "inventory", "reports", "settings"]
-english = ["Home", "Dashboard", "Products", "Sales", "Purchases", "Devices",
+english = ["Home", "Dashboard", "Products", "Sales", "Devices",
            "Inventory", "Reports", "Settings"]
-arabic = ["الصفحة الرئيسية", "لوحة التحكم", "المنتجات", "المبيعات", "المشتريات", "الأجهزة",
+arabic = ["الصفحة الرئيسية", "لوحة التحكم", "المنتجات", "المبيعات", "الأجهزة",
           "المخزون", "التقارير", "الإعدادات"]
 titles = arabic if ar else english
 
@@ -316,20 +312,6 @@ elif page == "sales":
     head = ["الفاتورة", "المنتج", "الكمية", "المجموع", "الزبون"] if ar else ["Invoice", "Product", "Qty", "Total", "Customer"]
     rows = sales
 
-elif page == "purchases":
-    selected = st.selectbox("المنتج" if ar else "Product", names)
-    source = st.text_input("المصدر (اختياري)" if ar else "Source (optional)")
-    amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-    cost = st.number_input("تكلفة القطعة" if ar else "Unit cost", min_value=0)
-    if st.button("تسجيل الشراء" if ar else "Record purchase", type="primary"):
-        products[names.index(selected)][5] += amount
-        purchases.append([source.strip(), selected, amount, amount * cost])
-        save_data()
-        st.session_state.message = "تم التسجيل" if ar else "Recorded"
-        st.rerun()
-    head = ["المصدر", "المنتج", "الكمية", "المجموع"] if ar else ["Source", "Product", "Qty", "Total"]
-    rows = purchases
-
 elif page == "devices":
     selected = st.selectbox("المنتج" if ar else "Product", names)
     serial = st.text_input("الرقم التسلسلي" if ar else "Serial number").strip().upper()
@@ -357,6 +339,17 @@ elif page == "devices":
     rows = devices
 
 elif page == "inventory":
+    st.write("**إضافة كمية للمخزون**" if ar else "**Add stock**")
+    stock_item = st.selectbox("المنتج" if ar else "Product", names, key="stock_item")
+    stock_qty = st.number_input("الكمية المضافة" if ar else "Quantity to add",
+                                min_value=1, key="stock_qty")
+    if st.button("إضافة للمخزون" if ar else "Add to stock", type="primary"):
+        products[names.index(stock_item)][5] += stock_qty
+        save_data()
+        st.session_state.message = "تمت إضافة الكمية" if ar else "Stock added"
+        st.rerun()
+    st.write("---")
+
     only_low = st.checkbox("المخزون المنخفض فقط" if ar else "Low stock only")
     head = ["المنتج", "الكمية", "السعر", "القيمة", "الحالة"] if ar else ["Product", "Qty", "Price", "Value", "Status"]
     for i in range(len(products)):
@@ -379,16 +372,12 @@ elif page == "reports":
     sold = 0
     for s in sales:
         sold += s[3]
-    bought = 0
-    for b in purchases:
-        bought += b[3]
     value = 0
     for p in products:
         value += p[4] * p[5]
-    a, b, c = st.columns(3)
+    a, b = st.columns(2)
     a.metric("المبيعات" if ar else "Sales", money(sold))
-    b.metric("المشتريات" if ar else "Purchases", money(bought))
-    c.metric("قيمة المخزون" if ar else "Inventory value", money(value))
+    b.metric("قيمة المخزون" if ar else "Inventory value", money(value))
     categories = []
     for p in products:
         if p[0] not in categories:
@@ -440,14 +429,14 @@ else:
 | التنبيه عند حد إعادة الطلب | رسالة تحذير تظهر في كل الصفحات عندما تصبح الكمية أقل من الحد أو تساويه، ويُضبط الحد من الإعدادات |
 | حساب قيمة المخزون | القيمة = السعر × الكمية، وتظهر في لوحة التحكم والمخزون والتقارير |
 
-**ميزات إضافية:** تسجيل دخول بكلمة سر، وفواتير بيع بخصم تنقص المخزون تلقائياً، وتسجيل المشتريات الذي يزيد المخزون، وتسجيل الأجهزة (الرقم التسلسلي وIMEI والكفالة)، وتقارير، وواجهة بلغتين AR / EN.
+**ميزات إضافية:** تسجيل دخول بكلمة سر، وفواتير بيع بخصم تنقص المخزون تلقائياً، وزيادة المخزون من صفحة المخزون، وتسجيل الأجهزة (الرقم التسلسلي وIMEI والكفالة)، وتقارير، وواجهة بلغتين AR / EN.
 
 ## 3) هيكل البيانات
 كل منتج يُخزَّن **قائمة (list)** بهذا الترتيب:
 
 `[الفئة، الموديل، اللون، السعة، السعر، الكمية]`
 
-وكل المنتجات موجودة في قائمة كبيرة اسمها `products`، أي **قائمة من القوائم**. وبالمثل المبيعات والمشتريات والأجهزة.
+وكل المنتجات موجودة في قائمة كبيرة اسمها `products`، أي **قائمة من القوائم**. وبالمثل المبيعات والأجهزة.
 
 ## 4) مفاهيم بايثون المستخدمة
 
@@ -472,7 +461,7 @@ else:
 1. عند التشغيل يقرأ البرنامج الملف `data.json`. إذا لم يوجد ينشئ المنتجات من الكتالوج.
 2. يعرض صفحة تسجيل الدخول.
 3. بعد الدخول يظهر الشريط العلوي ويُعرض محتوى الصفحة المختارة.
-4. أي تعديل (بيع، شراء، تعديل، إضافة، حذف) يُحفظ فوراً في `data.json`، فلا تضيع البيانات عند إغلاق البرنامج.
+4. أي تعديل (بيع، تعديل، إضافة، حذف، زيادة مخزون) يُحفظ فوراً في `data.json`، فلا تضيع البيانات عند إغلاق البرنامج.
 5. تُحفظ حالة الجلسة (الدخول، اللغة، الرسائل) في `st.session_state`.
 """)
         else:
@@ -491,14 +480,14 @@ An inventory management system for an Apple products store (iPhone, iPad, Mac, W
 | Alert at the reorder level | A warning on every page when quantity is at or below the level, set from Settings |
 | Calculate inventory value | Value = price × quantity, shown in Dashboard, Inventory and Reports |
 
-**Extra features:** password login, sales invoices with discount that reduce stock automatically, purchases that increase stock, device registration (serial, IMEI, warranty), reports, and an AR / EN interface.
+**Extra features:** password login, sales invoices with discount that reduce stock automatically, adding stock from the Inventory page, device registration (serial, IMEI, warranty), reports, and an AR / EN interface.
 
 ## 3) Data structure
 Each product is stored as a **list** in this order:
 
 `[category, model, color, storage, price, quantity]`
 
-All products live in one big list called `products`, so it is a **list of lists**. Sales, purchases and devices work the same way.
+All products live in one big list called `products`, so it is a **list of lists**. Sales and devices work the same way.
 
 ## 4) Python concepts used
 
@@ -523,7 +512,7 @@ All products live in one big list called `products`, so it is a **list of lists*
 1. On start, the program reads `data.json`. If it does not exist, it builds the products from the catalog.
 2. It shows the login page.
 3. After login, the top menu appears and the selected page is shown.
-4. Every change (sale, purchase, edit, add, delete) is saved immediately to `data.json`, so data is not lost when the app closes.
+4. Every change (sale, edit, add, delete, add stock) is saved immediately to `data.json`, so data is not lost when the app closes.
 5. Session state (login, language, messages) is kept in `st.session_state`.
 """)
 
