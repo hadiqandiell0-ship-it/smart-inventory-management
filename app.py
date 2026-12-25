@@ -165,12 +165,11 @@ english = ["Home", "Dashboard", "Products", "Sales", "Devices",
 arabic = ["الصفحة الرئيسية", "لوحة التحكم", "المنتجات", "المبيعات", "الأجهزة",
           "المخزون", "التقارير", "الإعدادات"]
 titles = arabic if ar else english
+titles_map = dict(zip(keys, titles))
 
-selected_title = st.radio("القائمة" if ar else "Menu", titles, horizontal=True,
-                          label_visibility="collapsed")
-choice = titles.index(selected_title)
-page = keys[choice]
-st.markdown(f'<div class="hero"><h1>{titles[choice]}</h1></div>', unsafe_allow_html=True)
+page = st.radio("القائمة" if ar else "Menu", keys, horizontal=True,
+                format_func=lambda k: titles_map[k], label_visibility="collapsed")
+st.markdown(f'<div class="hero"><h1>{titles_map[page]}</h1></div>', unsafe_allow_html=True)
 
 if st.session_state.message != "":
     st.success(st.session_state.message)
@@ -196,6 +195,11 @@ if len(restock) > 0:
     if len(restock) > 3:
         text += "\n\n" + ("الباقي في صفحة المخزون" if ar else "See the rest in Inventory")
     st.warning(text)
+
+# pages that need at least one product
+if len(products) == 0 and page in ["sales", "devices", "inventory"]:
+    st.info("أضف منتجاً أولاً من صفحة المنتجات" if ar else "Add a product first from Products")
+    st.stop()
 
 head = []
 rows = []
@@ -250,9 +254,9 @@ elif page == "products":
         selected = st.selectbox("المنتج" if ar else "Product", names)
         i = names.index(selected)
         price = st.number_input("السعر" if ar else "Price", min_value=0,
-                                value=products[i][4], key=f"price{i}")
+                                value=products[i][4], key=f"price{i}_{products[i][4]}")
         quantity = st.number_input("الكمية" if ar else "Quantity", min_value=0,
-                                   value=products[i][5], key=f"quantity{i}")
+                                   value=products[i][5], key=f"quantity{i}_{products[i][5]}")
         c1, c2 = st.columns(2)
         if c1.button("حفظ التعديل" if ar else "Save", type="primary"):
             products[i][4] = price
@@ -401,12 +405,19 @@ else:
         save_data()
         st.session_state.message = "تم الحفظ" if ar else "Saved"
         st.rerun()
+
+    confirm_zero = st.checkbox("أؤكد تصفير كل الكميات" if ar else "I confirm zeroing all quantities",
+                               key="confirm_zero")
     if st.button("تصفير كل الكميات" if ar else "Set all quantities to zero"):
-        for p in products:
-            p[5] = 0
-        save_data()
-        st.session_state.message = "تم التصفير" if ar else "Done"
-        st.rerun()
+        if confirm_zero:
+            for p in products:
+                p[5] = 0
+            save_data()
+            st.session_state.message = "تم التصفير" if ar else "Done"
+            st.rerun()
+        else:
+            st.error("فعّل التأكيد أولاً" if ar else "Tick the confirmation first")
+
     if st.button("تسجيل الخروج" if ar else "Sign out"):
         st.session_state.logged_in = False
         st.rerun()
