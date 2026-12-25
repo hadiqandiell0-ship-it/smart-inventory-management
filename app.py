@@ -109,7 +109,7 @@ style = """
 html, body, .stApp p, .stApp label, .stApp input, .stApp button, .stApp h1, .stApp h3, .stApp td, .stApp th {
     font-family: 'Inter', 'IBM Plex Sans Arabic', sans-serif; }
 .block-container { max-width: 1100px; direction: DIRECTION; }
-.hero { text-align: center; padding: 30px 8px; }
+.hero { text-align: center; padding: 24px 8px; }
 .stApp .hero h1 { font-size: 40px; font-weight: 700; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .card { background: rgba(128,128,140,.09); border-radius: 22px; padding: 24px; text-align: center; }
@@ -123,10 +123,22 @@ div[role="radiogroup"] { flex-wrap: wrap; gap: 8px; }
 [data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) { display: none; }
 [data-testid="stRadioOption"]:has(input:checked) { background: #0071e3; border-color: #0071e3; }
 [data-testid="stRadioOption"]:has(input:checked) p { color: #fff; }
+/* main menu: one scrollable row */
+.st-key-menu div[role="radiogroup"] { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; }
+.st-key-menu [data-testid="stRadioOption"] { white-space: nowrap; flex-shrink: 0; }
+/* welcome */
+.welcome { padding: 6px 4px 2px 4px; }
+.welcome .hi { font-size: 26px; font-weight: 700; }
+.welcome .sub { opacity: .65; font-size: 15px; }
+/* login */
 .login-box { text-align: center; padding: 40px 10px 10px 10px; }
 .login-icon { font-size: 72px; }
 .login-title { font-size: 32px; font-weight: 700; margin: 6px 0; }
 .login-sub { opacity: .65; margin-bottom: 18px; }
+@media (max-width: 640px) {
+    .stApp .hero h1 { font-size: 28px; }
+    .hero { padding: 12px 8px; }
+}
 </style>
 """
 st.markdown(style.replace("DIRECTION", direction), unsafe_allow_html=True)
@@ -155,7 +167,11 @@ if not st.session_state.logged_in:
                 st.error("كلمة السر غير صحيحة" if ar else "Wrong password")
     st.stop()
 
-st.markdown("### 📦 " + ("نظام إدارة المخزون" if ar else "Inventory Management System"))
+# welcome header
+st.markdown(
+    f'<div class="welcome"><div class="hi">{"مرحباً 👋" if ar else "Hello 👋"}</div>'
+    f'<div class="sub">📦 {"نظام إدارة المخزون" if ar else "Inventory Management System"}</div></div>',
+    unsafe_allow_html=True)
 
 # ================= 5) MENU =================
 keys = ["store", "dashboard", "products", "sales", "devices",
@@ -167,7 +183,7 @@ arabic = ["الصفحة الرئيسية", "لوحة التحكم", "المنت�
 titles = arabic if ar else english
 titles_map = dict(zip(keys, titles))
 
-page = st.radio("القائمة" if ar else "Menu", keys, horizontal=True,
+page = st.radio("القائمة" if ar else "Menu", keys, horizontal=True, key="menu",
                 format_func=lambda k: titles_map[k], label_visibility="collapsed")
 st.markdown(f'<div class="hero"><h1>{titles_map[page]}</h1></div>', unsafe_allow_html=True)
 
@@ -190,9 +206,9 @@ for i in range(len(products)):
 if len(restock) > 0:
     text = (f"⚠️ **{len(restock)} منتج وصل إلى حد إعادة الطلب**" if ar
             else f"⚠️ **{len(restock)} products reached the reorder level**")
-    for item in restock[:3]:
+    for item in restock[:1]:
         text += f"\n\n- {item}"
-    if len(restock) > 3:
+    if len(restock) > 1:
         text += "\n\n" + ("الباقي في صفحة المخزون" if ar else "See the rest in Inventory")
     st.warning(text)
 
@@ -465,13 +481,13 @@ else:
 | f-strings | `f"{model} \\| {storage}"` | بناء النصوص |
 | دوال النصوص | `strip()` و`upper()` و`isdigit()` | تنظيف المدخلات والتحقق منها |
 | دوال القوائم | `append()` و`pop()` و`index()` | إضافة المنتج وحذفه والبحث عنه |
-| التقطيع | `restock[:3]` | عرض أول 3 تنبيهات فقط |
+| التقطيع | `restock[:1]` | عرض أول تنبيه فقط |
 | الشرط المختصر | `"نص" if ar else "text"` | تبديل اللغة |
 
 ## 5) طريقة عمل البرنامج
 1. عند التشغيل يقرأ البرنامج الملف `data.json`. إذا لم يوجد ينشئ المنتجات من الكتالوج.
 2. يعرض صفحة تسجيل الدخول.
-3. بعد الدخول يظهر الشريط العلوي ويُعرض محتوى الصفحة المختارة.
+3. بعد الدخول يظهر الترحيب والشريط العلوي ويُعرض محتوى الصفحة المختارة.
 4. أي تعديل (بيع، تعديل، إضافة، حذف، زيادة مخزون) يُحفظ فوراً في `data.json`، فلا تضيع البيانات عند إغلاق البرنامج.
 5. تُحفظ حالة الجلسة (الدخول، اللغة، الرسائل) في `st.session_state`.
 """)
@@ -516,13 +532,13 @@ All products live in one big list called `products`, so it is a **list of lists*
 | f-strings | `f"{model} \\| {storage}"` | Build text |
 | String methods | `strip()`, `upper()`, `isdigit()` | Clean and validate input |
 | List methods | `append()`, `pop()`, `index()` | Add, delete and find products |
-| Slicing | `restock[:3]` | Show only the first 3 alerts |
+| Slicing | `restock[:1]` | Show only the first alert |
 | Conditional expression | `"text" if ar else "نص"` | Language switching |
 
 ## 5) How the program works
 1. On start, the program reads `data.json`. If it does not exist, it builds the products from the catalog.
 2. It shows the login page.
-3. After login, the top menu appears and the selected page is shown.
+3. After login, the welcome header and top menu appear and the selected page is shown.
 4. Every change (sale, edit, add, delete, add stock) is saved immediately to `data.json`, so data is not lost when the app closes.
 5. Session state (login, language, messages) is kept in `st.session_state`.
 """)
