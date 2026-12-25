@@ -5,15 +5,10 @@ import os
 st.set_page_config(page_title="نظام إدارة المخزون", page_icon="📦", layout="wide")
 
 DATA_FILE = "data.json"
-JOD_RATE = 0.709  # 1 USD = 0.709 JOD (سعر ثابت)
 
 
-def jod(usd):
-    return f"{usd * JOD_RATE:,.2f} JD"
-
-
-def both(usd):
-    return f"${usd:,} / {jod(usd)}"
+def money(usd):
+    return f"${usd:,}"
 
 
 # ================= 1) CATALOG =================
@@ -230,7 +225,7 @@ if page == "store":
                     lowest = p[4]
         cards += (f'<div class="card"><h3>{model.replace("<", "")}</h3>'
                   f'<p>{", ".join(colors).replace("<", "")}</p>'
-                  f'<p><b>{"يبدأ من" if ar else "From"} {both(lowest)}</b></p>'
+                  f'<p><b>{"يبدأ من" if ar else "From"} {money(lowest)}</b></p>'
                   f'<p>{"المتوفر" if ar else "In stock"}: {units}</p></div>')
     st.markdown(f'<div class="grid">{cards}</div>', unsafe_allow_html=True)
 
@@ -248,9 +243,9 @@ elif page == "dashboard":
         total += s[3]
     a, b, c, d = st.columns(4)
     a.metric("القطع المتوفرة" if ar else "Units in stock", units)
-    b.metric("قيمة المخزون" if ar else "Inventory value", both(value))
+    b.metric("قيمة المخزون" if ar else "Inventory value", money(value))
     c.metric("مخزون منخفض" if ar else "Low stock", low)
-    d.metric("المبيعات" if ar else "Sales", both(total))
+    d.metric("المبيعات" if ar else "Sales", money(total))
 
 elif page == "products":
     if len(products) == 0:
@@ -258,9 +253,8 @@ elif page == "products":
     else:
         selected = st.selectbox("المنتج" if ar else "Product", names)
         i = names.index(selected)
-        price = st.number_input("السعر ($)" if ar else "Price ($)", min_value=0,
+        price = st.number_input("السعر" if ar else "Price", min_value=0,
                                 value=products[i][4], key=f"price{i}")
-        st.caption(f"≈ {jod(price)}")
         quantity = st.number_input("الكمية" if ar else "Quantity", min_value=0,
                                    value=products[i][5], key=f"quantity{i}")
         c1, c2 = st.columns(2)
@@ -283,7 +277,7 @@ elif page == "products":
     model = st.text_input("الموديل" if ar else "Model")
     color = st.text_input("اللون" if ar else "Color")
     storage = st.text_input("السعة" if ar else "Storage")
-    new_price = st.number_input("سعر المنتج الجديد ($)" if ar else "New price ($)", min_value=0)
+    new_price = st.number_input("سعر المنتج الجديد" if ar else "New price", min_value=0)
     new_qty = st.number_input("الكمية الابتدائية" if ar else "Initial quantity", min_value=0)
     if st.button("إضافة" if ar else "Add"):
         new_name = f"{model.strip()} | {storage.strip()} | {color.strip()}"
@@ -301,12 +295,12 @@ elif page == "products":
 elif page == "sales":
     selected = st.selectbox("المنتج" if ar else "Product", names)
     i = names.index(selected)
-    st.write(f'{"المتوفر" if ar else "Available"}: {products[i][5]} | {both(products[i][4])}')
+    st.write(f'{"المتوفر" if ar else "Available"}: {products[i][5]} | {money(products[i][4])}')
     customer = st.text_input("اسم الزبون" if ar else "Customer name")
     amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-    discount = st.number_input("الخصم ($)" if ar else "Discount ($)", min_value=0)
+    discount = st.number_input("الخصم" if ar else "Discount", min_value=0)
     total = products[i][4] * amount - discount
-    st.metric("المجموع" if ar else "Total", both(total))
+    st.metric("المجموع" if ar else "Total", money(total))
     if st.button("إنشاء الفاتورة" if ar else "Create invoice", type="primary"):
         if amount > products[i][5]:
             st.error("المخزون لا يكفي" if ar else "Not enough stock")
@@ -319,21 +313,21 @@ elif page == "sales":
             save_data()
             st.session_state.message = "تم البيع" if ar else "Sold"
             st.rerun()
-    head = ["الفاتورة", "المنتج", "الكمية", "المجموع ($)", "الزبون"] if ar else ["Invoice", "Product", "Qty", "Total ($)", "Customer"]
+    head = ["الفاتورة", "المنتج", "الكمية", "المجموع", "الزبون"] if ar else ["Invoice", "Product", "Qty", "Total", "Customer"]
     rows = sales
 
 elif page == "purchases":
     selected = st.selectbox("المنتج" if ar else "Product", names)
     source = st.text_input("المصدر (اختياري)" if ar else "Source (optional)")
     amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-    cost = st.number_input("تكلفة القطعة ($)" if ar else "Unit cost ($)", min_value=0)
+    cost = st.number_input("تكلفة القطعة" if ar else "Unit cost", min_value=0)
     if st.button("تسجيل الشراء" if ar else "Record purchase", type="primary"):
         products[names.index(selected)][5] += amount
         purchases.append([source.strip(), selected, amount, amount * cost])
         save_data()
         st.session_state.message = "تم التسجيل" if ar else "Recorded"
         st.rerun()
-    head = ["المصدر", "المنتج", "الكمية", "المجموع ($)"] if ar else ["Source", "Product", "Qty", "Total ($)"]
+    head = ["المصدر", "المنتج", "الكمية", "المجموع"] if ar else ["Source", "Product", "Qty", "Total"]
     rows = purchases
 
 elif page == "devices":
@@ -374,12 +368,12 @@ elif page == "inventory":
         else:
             status = "متوفر" if ar else "OK"
         if not only_low or quantity <= limit:
-            rows.append([names[i], quantity, both(products[i][4]),
-                         both(products[i][4] * quantity), status])
+            rows.append([names[i], quantity, money(products[i][4]),
+                         money(products[i][4] * quantity), status])
     total_value = 0
     for p in products:
         total_value += p[4] * p[5]
-    st.metric("إجمالي قيمة المخزون" if ar else "Total inventory value", both(total_value))
+    st.metric("إجمالي قيمة المخزون" if ar else "Total inventory value", money(total_value))
 
 elif page == "reports":
     sold = 0
@@ -392,9 +386,9 @@ elif page == "reports":
     for p in products:
         value += p[4] * p[5]
     a, b, c = st.columns(3)
-    a.metric("المبيعات" if ar else "Sales", both(sold))
-    b.metric("المشتريات" if ar else "Purchases", both(bought))
-    c.metric("قيمة المخزون" if ar else "Inventory value", both(value))
+    a.metric("المبيعات" if ar else "Sales", money(sold))
+    b.metric("المشتريات" if ar else "Purchases", money(bought))
+    c.metric("قيمة المخزون" if ar else "Inventory value", money(value))
     categories = []
     for p in products:
         if p[0] not in categories:
@@ -407,7 +401,7 @@ elif page == "reports":
             if p[0] == category:
                 units += p[5]
                 cat_value += p[4] * p[5]
-        rows.append([category, units, both(cat_value)])
+        rows.append([category, units, money(cat_value)])
 
 else:
     new_limit = st.number_input("حد إعادة الطلب: نبهني عندما تصبح الكمية أقل من أو تساوي" if ar
@@ -432,53 +426,105 @@ else:
     with st.expander("ℹ️ " + ("عن التطبيق" if ar else "About the app"), expanded=False):
         if ar:
             st.markdown("""
-**الهدف:** نظام لإدارة مخزون متجر أجهزة آبل: تسجيل المنتجات وكمياتها وأسعارها، وإضافة وحذف وتحديث الأصناف، والتنبيه عند حد إعادة الطلب، وحساب قيمة المخزون.
+## 1) فكرة المشروع
+نظام لإدارة مخزون متجر أجهزة آبل (آيفون، آيباد، ماك، ساعات، سماعات، إكسسوارات)، مكتوب بلغة **Python** وتعمل واجهته على الويب باستخدام مكتبة **Streamlit**.
 
-**الصفحات:**
-- **الصفحة الرئيسية:** بطاقات للموديلات مع الألوان وأقل سعر والمتوفر، مع بحث.
-- **لوحة التحكم:** ملخص القطع وقيمة المخزون والمخزون المنخفض والمبيعات.
-- **المنتجات:** تعديل السعر والكمية، حذف منتج، إضافة منتج جديد.
-- **المبيعات:** إنشاء فاتورة بخصم، وتنقص الكمية تلقائياً.
-- **المشتريات:** تسجيل شراء، وتزيد الكمية تلقائياً.
-- **الأجهزة:** تسجيل الرقم التسلسلي وIMEI والكفالة مع منع التكرار.
-- **المخزون:** جدول بالكميات والقيمة والحالة (متوفر / منخفض / نفد).
-- **التقارير:** إجماليات المبيعات والمشتريات وقيمة كل فئة.
+## 2) المتطلبات وكيف تحققت
 
-**العملة:** الأسعار بالدولار، ويُعرض ما يعادلها بالدينار الأردني بسعر ثابت 0.709.
+| المتطلب | كيف تحقق في النظام |
+|---|---|
+| تسجيل المنتجات وكمياتها وأسعارها | صفحة **المنتجات**: كل منتج له فئة وموديل ولون وسعة وسعر وكمية |
+| إضافة صنف | نموذج "إضافة منتج جديد" مع منع تكرار المنتج |
+| تحديث صنف | تعديل السعر والكمية ثم زر "حفظ التعديل" |
+| حذف صنف | زر "حذف المنتج" |
+| التنبيه عند حد إعادة الطلب | رسالة تحذير تظهر في كل الصفحات عندما تصبح الكمية أقل من الحد أو تساويه، ويُضبط الحد من الإعدادات |
+| حساب قيمة المخزون | القيمة = السعر × الكمية، وتظهر في لوحة التحكم والمخزون والتقارير |
 
-**التقنيات المستخدمة:**
-- **Python:** لغة البرنامج.
-- **Streamlit:** مكتبة بناء واجهة الويب.
-- **session_state:** لحفظ حالة الجلسة (الدخول، اللغة، الرسائل).
-- **JSON:** الملف `data.json` لحفظ البيانات الدائمة.
-- **القوائم والحلقات:** تخزين المنتجات كقوائم والمرور عليها بحلقات `for`.
-- **HTML وCSS:** لتصميم البطاقات والجداول وصفحة الدخول.
-- **نموذج (form):** لصفحة تسجيل الدخول.
+**ميزات إضافية:** تسجيل دخول بكلمة سر، وفواتير بيع بخصم تنقص المخزون تلقائياً، وتسجيل المشتريات الذي يزيد المخزون، وتسجيل الأجهزة (الرقم التسلسلي وIMEI والكفالة)، وتقارير، وواجهة بلغتين AR / EN.
+
+## 3) هيكل البيانات
+كل منتج يُخزَّن **قائمة (list)** بهذا الترتيب:
+
+`[الفئة، الموديل، اللون، السعة، السعر، الكمية]`
+
+وكل المنتجات موجودة في قائمة كبيرة اسمها `products`، أي **قائمة من القوائم**. وبالمثل المبيعات والمشتريات والأجهزة.
+
+## 4) مفاهيم بايثون المستخدمة
+
+| المفهوم | مثال من الكود | الاستخدام |
+|---|---|---|
+| المكتبات `import` | `import json, os, streamlit` | الواجهة، وحفظ البيانات، وفحص الملفات |
+| المتغيرات وأنواع البيانات | `limit = 3` و`ar = True` | أعداد ونصوص وقيم منطقية |
+| القوائم المتداخلة | `products[i][5]` | الوصول إلى كمية منتج معين |
+| القاموس `dict` | `data = {"products": ...}` | تجميع كل البيانات قبل الحفظ |
+| الحلقة `for` | `for p in products:` | حساب القيم وعرض الجداول |
+| الحلقات المتداخلة | موديل ← لون ← سعة | توليد كل المنتجات من الكتالوج |
+| الشروط `if / elif / else` | `if amount > stock:` | التحقق من المخزون والخصم وكلمة السر وIMEI |
+| الدوال `def` | `save_data()` و`load_data()` | تجنب تكرار الكود |
+| الملفات | `open()` و`json.dump` | حفظ البيانات في `data.json` |
+| f-strings | `f"{model} \\| {storage}"` | بناء النصوص |
+| دوال النصوص | `strip()` و`upper()` و`isdigit()` | تنظيف المدخلات والتحقق منها |
+| دوال القوائم | `append()` و`pop()` و`index()` | إضافة المنتج وحذفه والبحث عنه |
+| التقطيع | `restock[:3]` | عرض أول 3 تنبيهات فقط |
+| الشرط المختصر | `"نص" if ar else "text"` | تبديل اللغة |
+
+## 5) طريقة عمل البرنامج
+1. عند التشغيل يقرأ البرنامج الملف `data.json`. إذا لم يوجد ينشئ المنتجات من الكتالوج.
+2. يعرض صفحة تسجيل الدخول.
+3. بعد الدخول يظهر الشريط العلوي ويُعرض محتوى الصفحة المختارة.
+4. أي تعديل (بيع، شراء، تعديل، إضافة، حذف) يُحفظ فوراً في `data.json`، فلا تضيع البيانات عند إغلاق البرنامج.
+5. تُحفظ حالة الجلسة (الدخول، اللغة، الرسائل) في `st.session_state`.
 """)
         else:
             st.markdown("""
-**Purpose:** An inventory system for an Apple products store: record products with quantities and prices, add, delete and update items, alert at the reorder level, and calculate inventory value.
+## 1) Project idea
+An inventory management system for an Apple products store (iPhone, iPad, Mac, Watch, AirPods, accessories), written in **Python**, with a web interface built using **Streamlit**.
 
-**Pages:**
-- **Home:** model cards with colors, lowest price and stock, with search.
-- **Dashboard:** units, inventory value, low stock and sales summary.
-- **Products:** edit price and quantity, delete, add a new product.
-- **Sales:** create an invoice with discount; stock decreases automatically.
-- **Purchases:** record a purchase; stock increases automatically.
-- **Devices:** register serial, IMEI and warranty, with duplicate checks.
-- **Inventory:** table of quantity, value and status (OK / Low / Out).
-- **Reports:** sales and purchase totals and value per category.
+## 2) Requirements and how they are met
 
-**Currency:** Prices are in USD, and the Jordanian dinar equivalent is shown at a fixed rate of 0.709.
+| Requirement | How the system meets it |
+|---|---|
+| Record products, quantities and prices | **Products** page: each product has a category, model, color, storage, price and quantity |
+| Add an item | "Add a new product" form, with duplicate checking |
+| Update an item | Edit price and quantity, then press "Save" |
+| Delete an item | "Delete product" button |
+| Alert at the reorder level | A warning on every page when quantity is at or below the level, set from Settings |
+| Calculate inventory value | Value = price × quantity, shown in Dashboard, Inventory and Reports |
 
-**Technologies used:**
-- **Python:** the programming language.
-- **Streamlit:** the web UI library.
-- **session_state:** keeps session state (login, language, messages).
-- **JSON:** `data.json` stores persistent data.
-- **Lists and loops:** products are stored as lists and processed with `for` loops.
-- **HTML and CSS:** styling for cards, tables and the login page.
-- **Form:** used for the login page.
+**Extra features:** password login, sales invoices with discount that reduce stock automatically, purchases that increase stock, device registration (serial, IMEI, warranty), reports, and an AR / EN interface.
+
+## 3) Data structure
+Each product is stored as a **list** in this order:
+
+`[category, model, color, storage, price, quantity]`
+
+All products live in one big list called `products`, so it is a **list of lists**. Sales, purchases and devices work the same way.
+
+## 4) Python concepts used
+
+| Concept | Example from the code | Use |
+|---|---|---|
+| Libraries `import` | `import json, os, streamlit` | UI, saving data, checking files |
+| Variables and data types | `limit = 3` and `ar = True` | Numbers, strings, booleans |
+| Nested lists | `products[i][5]` | Reach the quantity of a product |
+| Dictionary `dict` | `data = {"products": ...}` | Collect all data before saving |
+| `for` loop | `for p in products:` | Compute values, build tables |
+| Nested loops | model → color → storage | Generate all products from the catalog |
+| `if / elif / else` | `if amount > stock:` | Validate stock, discount, password, IMEI |
+| Functions `def` | `save_data()` and `load_data()` | Avoid repeating code |
+| Files | `open()` and `json.dump` | Save data in `data.json` |
+| f-strings | `f"{model} \\| {storage}"` | Build text |
+| String methods | `strip()`, `upper()`, `isdigit()` | Clean and validate input |
+| List methods | `append()`, `pop()`, `index()` | Add, delete and find products |
+| Slicing | `restock[:3]` | Show only the first 3 alerts |
+| Conditional expression | `"text" if ar else "نص"` | Language switching |
+
+## 5) How the program works
+1. On start, the program reads `data.json`. If it does not exist, it builds the products from the catalog.
+2. It shows the login page.
+3. After login, the top menu appears and the selected page is shown.
+4. Every change (sale, purchase, edit, add, delete) is saved immediately to `data.json`, so data is not lost when the app closes.
+5. Session state (login, language, messages) is kept in `st.session_state`.
 """)
 
 # ================= 7) DRAW THE TABLE =================
