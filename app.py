@@ -5,6 +5,16 @@ import os
 st.set_page_config(page_title="نظام إدارة المخزون", page_icon="📦", layout="wide")
 
 DATA_FILE = "data.json"
+JOD_RATE = 0.709  # 1 USD = 0.709 JOD (سعر ثابت)
+
+
+def jod(usd):
+    return f"{usd * JOD_RATE:,.2f} JD"
+
+
+def both(usd):
+    return f"${usd:,} / {jod(usd)}"
+
 
 # ================= 1) CATALOG =================
 pro_colors = ["Burgundy", "Glacier", "Silver", "Black"]
@@ -43,6 +53,7 @@ catalog = [
     ["Accessories", "Apple TV 4K", ["Black"], [["Standard", 299]]],
     ["Accessories", "HomePod mini 2", ["White"], [["Standard", 149]]],
 ]
+
 
 # ================= 2) DATA (saved to file) =================
 def save_data():
@@ -121,7 +132,6 @@ div[role="radiogroup"] { flex-wrap: wrap; gap: 8px; }
 [data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) { display: none; }
 [data-testid="stRadioOption"]:has(input:checked) { background: #0071e3; border-color: #0071e3; }
 [data-testid="stRadioOption"]:has(input:checked) p { color: #fff; }
-/* login */
 .login-box { text-align: center; padding: 40px 10px 10px 10px; }
 .login-icon { font-size: 72px; }
 .login-title { font-size: 32px; font-weight: 700; margin: 6px 0; }
@@ -143,7 +153,7 @@ if not st.session_state.logged_in:
             unsafe_allow_html=True)
         with st.form("login_form"):
             typed = st.text_input("كلمة السر" if ar else "Password", type="password",
-                                  placeholder="••••" )
+                                  placeholder="••••")
             submitted = st.form_submit_button("دخول" if ar else "Sign in",
                                               type="primary", use_container_width=True)
         if submitted:
@@ -220,7 +230,7 @@ if page == "store":
                     lowest = p[4]
         cards += (f'<div class="card"><h3>{model.replace("<", "")}</h3>'
                   f'<p>{", ".join(colors).replace("<", "")}</p>'
-                  f'<p><b>{"يبدأ من" if ar else "From"} ${lowest}</b></p>'
+                  f'<p><b>{"يبدأ من" if ar else "From"} {both(lowest)}</b></p>'
                   f'<p>{"المتوفر" if ar else "In stock"}: {units}</p></div>')
     st.markdown(f'<div class="grid">{cards}</div>', unsafe_allow_html=True)
 
@@ -238,9 +248,9 @@ elif page == "dashboard":
         total += s[3]
     a, b, c, d = st.columns(4)
     a.metric("القطع المتوفرة" if ar else "Units in stock", units)
-    b.metric("قيمة المخزون" if ar else "Inventory value", f"${value:,}")
+    b.metric("قيمة المخزون" if ar else "Inventory value", both(value))
     c.metric("مخزون منخفض" if ar else "Low stock", low)
-    d.metric("المبيعات" if ar else "Sales", f"${total}")
+    d.metric("المبيعات" if ar else "Sales", both(total))
 
 elif page == "products":
     if len(products) == 0:
@@ -248,8 +258,9 @@ elif page == "products":
     else:
         selected = st.selectbox("المنتج" if ar else "Product", names)
         i = names.index(selected)
-        price = st.number_input("السعر" if ar else "Price", min_value=0,
+        price = st.number_input("السعر ($)" if ar else "Price ($)", min_value=0,
                                 value=products[i][4], key=f"price{i}")
+        st.caption(f"≈ {jod(price)}")
         quantity = st.number_input("الكمية" if ar else "Quantity", min_value=0,
                                    value=products[i][5], key=f"quantity{i}")
         c1, c2 = st.columns(2)
@@ -272,7 +283,7 @@ elif page == "products":
     model = st.text_input("الموديل" if ar else "Model")
     color = st.text_input("اللون" if ar else "Color")
     storage = st.text_input("السعة" if ar else "Storage")
-    new_price = st.number_input("سعر المنتج الجديد" if ar else "New price", min_value=0)
+    new_price = st.number_input("سعر المنتج الجديد ($)" if ar else "New price ($)", min_value=0)
     new_qty = st.number_input("الكمية الابتدائية" if ar else "Initial quantity", min_value=0)
     if st.button("إضافة" if ar else "Add"):
         new_name = f"{model.strip()} | {storage.strip()} | {color.strip()}"
@@ -290,12 +301,12 @@ elif page == "products":
 elif page == "sales":
     selected = st.selectbox("المنتج" if ar else "Product", names)
     i = names.index(selected)
-    st.write(f'{"المتوفر" if ar else "Available"}: {products[i][5]} | ${products[i][4]}')
+    st.write(f'{"المتوفر" if ar else "Available"}: {products[i][5]} | {both(products[i][4])}')
     customer = st.text_input("اسم الزبون" if ar else "Customer name")
     amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-    discount = st.number_input("الخصم" if ar else "Discount", min_value=0)
+    discount = st.number_input("الخصم ($)" if ar else "Discount ($)", min_value=0)
     total = products[i][4] * amount - discount
-    st.metric("المجموع" if ar else "Total", f"${total}")
+    st.metric("المجموع" if ar else "Total", both(total))
     if st.button("إنشاء الفاتورة" if ar else "Create invoice", type="primary"):
         if amount > products[i][5]:
             st.error("المخزون لا يكفي" if ar else "Not enough stock")
@@ -308,21 +319,21 @@ elif page == "sales":
             save_data()
             st.session_state.message = "تم البيع" if ar else "Sold"
             st.rerun()
-    head = ["الفاتورة", "المنتج", "الكمية", "المجموع", "الزبون"] if ar else ["Invoice", "Product", "Qty", "Total", "Customer"]
+    head = ["الفاتورة", "المنتج", "الكمية", "المجموع ($)", "الزبون"] if ar else ["Invoice", "Product", "Qty", "Total ($)", "Customer"]
     rows = sales
 
 elif page == "purchases":
     selected = st.selectbox("المنتج" if ar else "Product", names)
     source = st.text_input("المصدر (اختياري)" if ar else "Source (optional)")
     amount = st.number_input("الكمية" if ar else "Quantity", min_value=1)
-    cost = st.number_input("تكلفة القطعة" if ar else "Unit cost", min_value=0)
+    cost = st.number_input("تكلفة القطعة ($)" if ar else "Unit cost ($)", min_value=0)
     if st.button("تسجيل الشراء" if ar else "Record purchase", type="primary"):
         products[names.index(selected)][5] += amount
         purchases.append([source.strip(), selected, amount, amount * cost])
         save_data()
         st.session_state.message = "تم التسجيل" if ar else "Recorded"
         st.rerun()
-    head = ["المصدر", "المنتج", "الكمية", "المجموع"] if ar else ["Source", "Product", "Qty", "Total"]
+    head = ["المصدر", "المنتج", "الكمية", "المجموع ($)"] if ar else ["Source", "Product", "Qty", "Total ($)"]
     rows = purchases
 
 elif page == "devices":
@@ -363,12 +374,12 @@ elif page == "inventory":
         else:
             status = "متوفر" if ar else "OK"
         if not only_low or quantity <= limit:
-            rows.append([names[i], quantity, f"${products[i][4]}",
-                         f"${products[i][4] * quantity}", status])
+            rows.append([names[i], quantity, both(products[i][4]),
+                         both(products[i][4] * quantity), status])
     total_value = 0
     for p in products:
         total_value += p[4] * p[5]
-    st.metric("إجمالي قيمة المخزون" if ar else "Total inventory value", f"${total_value:,}")
+    st.metric("إجمالي قيمة المخزون" if ar else "Total inventory value", both(total_value))
 
 elif page == "reports":
     sold = 0
@@ -381,9 +392,9 @@ elif page == "reports":
     for p in products:
         value += p[4] * p[5]
     a, b, c = st.columns(3)
-    a.metric("المبيعات" if ar else "Sales", f"${sold}")
-    b.metric("المشتريات" if ar else "Purchases", f"${bought}")
-    c.metric("قيمة المخزون" if ar else "Inventory value", f"${value:,}")
+    a.metric("المبيعات" if ar else "Sales", both(sold))
+    b.metric("المشتريات" if ar else "Purchases", both(bought))
+    c.metric("قيمة المخزون" if ar else "Inventory value", both(value))
     categories = []
     for p in products:
         if p[0] not in categories:
@@ -396,7 +407,7 @@ elif page == "reports":
             if p[0] == category:
                 units += p[5]
                 cat_value += p[4] * p[5]
-        rows.append([category, units, f"${cat_value:,}"])
+        rows.append([category, units, both(cat_value)])
 
 else:
     new_limit = st.number_input("حد إعادة الطلب: نبهني عندما تصبح الكمية أقل من أو تساوي" if ar
@@ -416,6 +427,59 @@ else:
     if st.button("تسجيل الخروج" if ar else "Sign out"):
         st.session_state.logged_in = False
         st.rerun()
+
+    st.write("---")
+    with st.expander("ℹ️ " + ("عن التطبيق" if ar else "About the app"), expanded=False):
+        if ar:
+            st.markdown("""
+**الهدف:** نظام لإدارة مخزون متجر أجهزة آبل: تسجيل المنتجات وكمياتها وأسعارها، وإضافة وحذف وتحديث الأصناف، والتنبيه عند حد إعادة الطلب، وحساب قيمة المخزون.
+
+**الصفحات:**
+- **الصفحة الرئيسية:** بطاقات للموديلات مع الألوان وأقل سعر والمتوفر، مع بحث.
+- **لوحة التحكم:** ملخص القطع وقيمة المخزون والمخزون المنخفض والمبيعات.
+- **المنتجات:** تعديل السعر والكمية، حذف منتج، إضافة منتج جديد.
+- **المبيعات:** إنشاء فاتورة بخصم، وتنقص الكمية تلقائياً.
+- **المشتريات:** تسجيل شراء، وتزيد الكمية تلقائياً.
+- **الأجهزة:** تسجيل الرقم التسلسلي وIMEI والكفالة مع منع التكرار.
+- **المخزون:** جدول بالكميات والقيمة والحالة (متوفر / منخفض / نفد).
+- **التقارير:** إجماليات المبيعات والمشتريات وقيمة كل فئة.
+
+**العملة:** الأسعار بالدولار، ويُعرض ما يعادلها بالدينار الأردني بسعر ثابت 0.709.
+
+**التقنيات المستخدمة:**
+- **Python:** لغة البرنامج.
+- **Streamlit:** مكتبة بناء واجهة الويب.
+- **session_state:** لحفظ حالة الجلسة (الدخول، اللغة، الرسائل).
+- **JSON:** الملف `data.json` لحفظ البيانات الدائمة.
+- **القوائم والحلقات:** تخزين المنتجات كقوائم والمرور عليها بحلقات `for`.
+- **HTML وCSS:** لتصميم البطاقات والجداول وصفحة الدخول.
+- **نموذج (form):** لصفحة تسجيل الدخول.
+""")
+        else:
+            st.markdown("""
+**Purpose:** An inventory system for an Apple products store: record products with quantities and prices, add, delete and update items, alert at the reorder level, and calculate inventory value.
+
+**Pages:**
+- **Home:** model cards with colors, lowest price and stock, with search.
+- **Dashboard:** units, inventory value, low stock and sales summary.
+- **Products:** edit price and quantity, delete, add a new product.
+- **Sales:** create an invoice with discount; stock decreases automatically.
+- **Purchases:** record a purchase; stock increases automatically.
+- **Devices:** register serial, IMEI and warranty, with duplicate checks.
+- **Inventory:** table of quantity, value and status (OK / Low / Out).
+- **Reports:** sales and purchase totals and value per category.
+
+**Currency:** Prices are in USD, and the Jordanian dinar equivalent is shown at a fixed rate of 0.709.
+
+**Technologies used:**
+- **Python:** the programming language.
+- **Streamlit:** the web UI library.
+- **session_state:** keeps session state (login, language, messages).
+- **JSON:** `data.json` stores persistent data.
+- **Lists and loops:** products are stored as lists and processed with `for` loops.
+- **HTML and CSS:** styling for cards, tables and the login page.
+- **Form:** used for the login page.
+""")
 
 # ================= 7) DRAW THE TABLE =================
 if len(rows) > 0:
